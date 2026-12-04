@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity } from "react-native";
-import { useNavigation } from "@react-navigation/native";
+import { useNavigation, useRoute } from "@react-navigation/native";
 import { Ionicons } from "@expo/vector-icons";
 import { vehicles } from "@/api";
 import type { VehicleDetail } from "@/api";
@@ -9,16 +9,23 @@ import Header from "@/components/Header";
 import Spinner from "@/components/Spinner";
 import { colors, spacing, radius } from "@/theme";
 
-type Props = { route: { params: { vehicleId: string } } };
-
-export default function MyCarScreen({ route }: Props) {
-  const { vehicleId } = route.params;
+export default function MyCarScreen() {
+  const route = useRoute();
+  const vehicleId = (route.params as { vehicleId?: string } | undefined)?.vehicleId;
   const navigation = useNavigation<any>();
   const [vehicle, setVehicle] = useState<VehicleDetail | null>(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    vehicles.get(vehicleId).then(setVehicle).finally(() => setLoading(false));
+    // Reached without a vehicle id (from a tile rather than a list): show the
+    // owner's most recent car.
+    const fetch = vehicleId
+      ? vehicles.get(vehicleId)
+      : vehicles.list().then((list) => (list[0] ? vehicles.get(list[0].id) : null));
+    fetch
+      .then(setVehicle)
+      .catch(() => setVehicle(null))
+      .finally(() => setLoading(false));
   }, [vehicleId]);
 
   if (loading) return <Spinner />;

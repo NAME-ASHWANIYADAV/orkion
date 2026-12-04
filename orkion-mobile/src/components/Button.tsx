@@ -4,6 +4,7 @@ import {
   Text,
   StyleSheet,
   ViewStyle,
+  StyleProp,
   ActivityIndicator,
 } from "react-native";
 import { colors, radius } from "@/theme";
@@ -14,7 +15,7 @@ interface ButtonProps {
   variant?: "primary" | "secondary" | "danger" | "ghost";
   loading?: boolean;
   disabled?: boolean;
-  style?: ViewStyle;
+  style?: StyleProp<ViewStyle>;
 }
 
 export default function Button({

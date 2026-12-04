@@ -74,7 +74,7 @@ export default function DocumentsScreen() {
   };
 
   const deleteDoc = (doc: DocumentItem) => {
-    Alert.alert("Delete document", `Delete "${doc.original_filename}"?`, [
+    Alert.alert("Delete document", `Delete "${doc.file_name ?? doc.doc_type}"?`, [
       { text: "Cancel", style: "cancel" },
       {
         text: "Delete", style: "destructive",
@@ -121,7 +121,9 @@ export default function DocumentsScreen() {
         keyExtractor={(d) => d.id}
         contentContainerStyle={styles.list}
         renderItem={({ item }) => {
-          const isExpired = item.expires_at ? new Date(item.expires_at) < new Date() : false;
+          const isExpired = item.is_expired;
+          const expiringSoon =
+            !isExpired && item.days_to_expiry !== null && item.days_to_expiry <= 30;
           return (
             <Card style={[styles.docCard, isExpired && styles.docExpired]}>
               <View style={styles.docRow}>
@@ -129,10 +131,23 @@ export default function DocumentsScreen() {
                   <Ionicons name={(DOC_ICONS[item.doc_type] ?? "document-outline") as any} size={22} color={isExpired ? colors.red : colors.teal} />
                 </View>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.docName}>{item.original_filename}</Text>
-                  <Text style={[styles.docType, { color: isExpired ? colors.red : colors.textMuted }]}>
-                    {item.doc_type.toUpperCase()}
-                    {isExpired ? " · EXPIRED" : item.expires_at ? ` · Exp: ${new Date(item.expires_at).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}` : ""}
+                  <Text style={styles.docName}>{item.file_name ?? "Document"}</Text>
+                  <Text
+                    style={[
+                      styles.docType,
+                      { color: isExpired ? colors.red : expiringSoon ? colors.amber : colors.textMuted },
+                    ]}
+                  >
+                    {item.doc_type.replace(/_/g, " ").toUpperCase()}
+                    {isExpired
+                      ? " · EXPIRED"
+                      : item.expiry_date
+                      ? ` · Expires ${new Date(item.expiry_date).toLocaleDateString("en-IN", {
+                          day: "numeric",
+                          month: "short",
+                          year: "numeric",
+                        })}${expiringSoon ? ` · ${item.days_to_expiry}d left` : ""}`
+                      : ""}
                   </Text>
                 </View>
                 <TouchableOpacity onPress={() => deleteDoc(item)}>

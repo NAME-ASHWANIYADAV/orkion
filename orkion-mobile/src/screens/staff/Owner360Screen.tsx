@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert, ActivityIndicator,
 } from "react-native";
+import { useRoute } from "@react-navigation/native";
 import { Ionicons } from "@expo/vector-icons";
 import { staff } from "@/api";
 import type { Customer } from "@/api";
@@ -11,8 +12,6 @@ import Button from "@/components/Button";
 import Spinner from "@/components/Spinner";
 import { colors, spacing, radius } from "@/theme";
 import { API_URL, getStaffToken } from "@/api/client";
-
-type Props = { route: { params: { customerId: string } } };
 
 interface OwnerTwin {
   avg_daily_km: number | null;
@@ -48,8 +47,9 @@ async function staffFetch<T>(path: string, options: RequestInit = {}): Promise<T
   return r.json();
 }
 
-export default function Owner360Screen({ route }: Props) {
-  const { customerId } = route.params;
+export default function Owner360Screen() {
+  const route = useRoute();
+  const { customerId } = route.params as { customerId: string };
   const [customer, setCustomer] = useState<Customer | null>(null);
   const [twin, setTwin] = useState<OwnerTwin | null>(null);
   const [loading, setLoading] = useState(true);

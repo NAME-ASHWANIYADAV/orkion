@@ -21,6 +21,11 @@ import ChatScreen from "@/screens/owner/ChatScreen";
 import CasesScreen from "@/screens/owner/CasesScreen";
 import InsightsScreen from "@/screens/owner/InsightsScreen";
 import PreferencesScreen from "@/screens/owner/PreferencesScreen";
+import OffersScreen from "@/screens/owner/OffersScreen";
+import WarrantyScreen from "@/screens/owner/WarrantyScreen";
+import TradeInScreen from "@/screens/owner/TradeInScreen";
+import TimelineScreen from "@/screens/owner/TimelineScreen";
+import VehicleProfileScreen from "@/screens/owner/VehicleProfileScreen";
 
 // Staff
 import StaffDashboardScreen from "@/screens/staff/StaffDashboardScreen";
@@ -120,6 +125,11 @@ export default function AppNavigator() {
         <Stack.Screen name="Documents" component={DocumentsScreen} />
         <Stack.Screen name="Cases" component={CasesScreen} />
         <Stack.Screen name="Insights" component={InsightsScreen} />
+        <Stack.Screen name="VehicleProfile" component={VehicleProfileScreen} />
+        <Stack.Screen name="Timeline" component={TimelineScreen} />
+        <Stack.Screen name="Offers" component={OffersScreen} />
+        <Stack.Screen name="Warranty" component={WarrantyScreen} />
+        <Stack.Screen name="TradeIn" component={TradeInScreen} />
 
         {/* Staff */}
         <Stack.Screen name="StaffTabs" component={StaffTabs} />

@@ -1,7 +1,7 @@
 ﻿import request from "./client";
 export { getOwnerToken, setOwnerToken, getStaffToken, setStaffToken, clearTokens } from "./client";
 
-// â”€â”€ Auth â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// --- Auth ---------------------------------------------------------------
 
 export const auth = {
   ownerRegister: (data: { full_name: string; email: string; password: string; phone?: string }) =>
@@ -21,37 +21,44 @@ export const auth = {
     }),
 };
 
-// â”€â”€ Owner â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// --- Owner --------------------------------------------------------------
 
 export interface OwnerProfile {
   id: string;
   full_name: string;
   email: string;
   phone: string | null;
-  preferred_channel: string;
-  preferred_language: string;
+  created_at: string;
 }
 
 export const owner = {
   getProfile: () => request<OwnerProfile>("/api/v1/owners/me"),
 };
 
-// â”€â”€ Vehicles â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// --- Vehicles -----------------------------------------------------------
 
 export interface VehicleModel {
+  id: string;
   make: string;
   model: string;
+  variant: string | null;
   year: number;
+  fuel_type: string;
+  transmission: string;
 }
 
 export interface Vehicle {
   id: string;
   vin: string;
   reg_number: string | null;
-  ownership_stage: string | null;
+  color: string | null;
+  purchase_date: string | null;
   delivery_date: string | null;
-  warranty_expiry_date: string | null;
+  odometer_at_delivery: number | null;
   estimated_daily_km: number | null;
+  ownership_stage: string | null;
+  warranty_expiry_date: string | null;
+  warranty_distance_km: number | null;
   vehicle_model: VehicleModel | null;
 }
 
@@ -76,14 +83,16 @@ export const vehicles = {
   get: (id: string) => request<VehicleDetail>(`/api/v1/vehicles/${id}`),
 };
 
-// â”€â”€ Documents â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// --- Documents ----------------------------------------------------------
 
 export interface DocumentItem {
   id: string;
   doc_type: string;
-  original_filename: string;
-  expires_at: string | null;
-  created_at: string;
+  file_name: string | null;
+  file_url: string | null;
+  expiry_date: string | null;
+  is_expired: boolean;
+  days_to_expiry: number | null;
 }
 
 export const documents = {
@@ -93,7 +102,7 @@ export const documents = {
   delete: (docId: string) => request<void>(`/api/v1/documents/${docId}`, "owner", { method: "DELETE" }),
 };
 
-// â”€â”€ Loyalty â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// --- Loyalty ------------------------------------------------------------
 
 export interface LedgerEntry {
   id: string;
@@ -118,7 +127,7 @@ export const loyalty = {
   getMe: () => request<LoyaltyData>("/api/v1/loyalty/me"),
 };
 
-// â”€â”€ Service â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// --- Service ------------------------------------------------------------
 
 export interface Appointment {
   id: string;
@@ -136,7 +145,7 @@ export const service = {
   myAppointments: () => request<Appointment[]>("/api/v1/service/my-appointments"),
 };
 
-// â”€â”€ Cases â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// --- Cases --------------------------------------------------------------
 
 export interface CaseItem {
   id: string;
@@ -156,7 +165,7 @@ export const cases = {
     }),
 };
 
-// â”€â”€ AI Chat â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// --- AI chat ------------------------------------------------------------
 
 export interface ChatMessage {
   id: string;
@@ -174,7 +183,7 @@ export const chat = {
   history: () => request<ChatMessage[]>("/api/v1/ai/chat/history"),
 };
 
-// â”€â”€ Preferences â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// --- Preferences --------------------------------------------------------
 
 export interface Preferences {
   marketing_consent: boolean;
@@ -193,23 +202,175 @@ export const preferences = {
     }),
 };
 
-// â”€â”€ Staff â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// --- Journey: home, timeline, offers, warranty, trade-in, part health ----
+
+export interface HealthCard {
+  km_this_week: number;
+  road_mix: { highway_pct: number; city_pct: number };
+  traffic: string;
+  rough_road_pct: number;
+  headline: string;
+  needs_attention: Array<{ part: string; label: string; status: string }>;
+  next_service: {
+    km_remaining: number;
+    estimated: { from: string; to: string } | null;
+  };
+}
+
+export interface WarrantyStatus {
+  stage: "in_warranty" | "ending" | "expired" | "unknown";
+  expiry_date: string | null;
+  distance_limit_km: number | null;
+  odometer_km: number;
+  days_remaining: number | null;
+  km_remaining: number | null;
+  effective_days_remaining: number | null;
+  limited_by: "time" | "distance" | null;
+  covered?: string[];
+  not_covered?: string[];
+  plans?: Array<{ name: string; detail: string; price_from: number }>;
+}
+
+export interface JourneyVehicle {
+  id: string;
+  make: string | null;
+  model: string | null;
+  year: number | null;
+  reg_number: string | null;
+  color: string | null;
+  odometer_km: number;
+}
+
+export interface JourneyHome {
+  stage: string;
+  stage_title: string;
+  stage_subtitle: string;
+  vehicle: JourneyVehicle;
+  health_card: HealthCard;
+  warranty: WarrantyStatus;
+  open_complaint: boolean;
+  in_workshop: boolean;
+  loyalty: { tier: string; points: number };
+  documents_expiring: Array<{
+    doc_type: string;
+    expires_at: string | null;
+    days_to_expiry: number | null;
+  }>;
+}
+
+export interface TimelineItem {
+  kind:
+    | "booking"
+    | "service"
+    | "part_check"
+    | "document"
+    | "warranty"
+    | "declined_work"
+    | "tradein";
+  title: string;
+  detail: string;
+  date: string;
+  date_to: string | null;
+  status: string;
+  action: string | null;
+}
+
+export interface Offer {
+  id: string;
+  title: string;
+  reason: string;
+  price: number;
+  category: string;
+  score: number;
+  fit_at: string;
+}
+
+export interface TradeIn {
+  open: boolean;
+  hold_reason: string | null;
+  value_low: number;
+  value_high: number;
+  loan_payoff: number;
+  equity_low: number;
+  equity_high: number;
+  source: string;
+  odometer_km: number;
+  years_owned: number;
+  note: string;
+}
+
+export interface PartHealth {
+  part: string;
+  label: string;
+  status: "good" | "watch" | "due";
+  percent_used: number;
+  km_remaining: number;
+  expected_life_km: number;
+  last_measured_odometer_km: number;
+  last_measured_date: string | null;
+  estimated_due: { from: string; to: string } | null;
+  position: { x: number; y: number };
+  action: string | null;
+}
+
+export const journey = {
+  home: () => request<JourneyHome>("/api/v1/journey/home"),
+  timeline: (months = 12) =>
+    request<{ months: number; items: TimelineItem[] }>(
+      `/api/v1/journey/timeline?months=${months}`
+    ),
+  offers: () =>
+    request<{ offers: Offer[]; held: boolean; hold_reason: string | null }>(
+      "/api/v1/journey/offers"
+    ),
+  warranty: () => request<WarrantyStatus>("/api/v1/journey/warranty"),
+  tradein: () => request<TradeIn>("/api/v1/journey/tradein"),
+  partHealth: () =>
+    request<{ vehicle: JourneyVehicle; parts: PartHealth[] }>("/api/v1/journey/part-health"),
+};
+
+// --- Insights: driving wear (F12) and weather care (F16) ----------------
+
+export interface WeatherTip {
+  type: string;
+  title: string;
+  detail: string;
+}
+
+export const insights = {
+  wearForecast: () =>
+    request<{ odometer_km?: number; wear?: Record<string, unknown>; error?: string }>(
+      "/api/v1/insights/wear-forecast"
+    ),
+  weatherTips: () =>
+    request<{ recommendations: WeatherTip[] }>("/api/v1/insights/weather-tips"),
+};
+
+// --- Staff --------------------------------------------------------------
 
 export interface Customer {
   id: string;
+  owner_account_id: string;
   full_name: string;
   email: string;
-  phone: string | null;
+  phone?: string | null;
   preferred_channel: string;
-  preferred_language: string;
+  preferred_language?: string;
   vehicle_count?: number;
+}
+
+export interface CustomerVehicle {
+  id: string;
+  vin: string;
+  reg_number: string | null;
+  ownership_stage: string | null;
 }
 
 export const staff = {
   listCustomers: (skip = 0, limit = 50) =>
     request<Customer[]>(`/api/v1/staff/customers/?skip=${skip}&limit=${limit}`, "staff"),
   getCustomer: (id: string) =>
-    request<Customer & { vehicles: Vehicle[] }>(`/api/v1/staff/customers/${id}`, "staff"),
+    request<Customer & { vehicles: CustomerVehicle[] }>(`/api/v1/staff/customers/${id}`, "staff"),
 };
 
 export interface KPIs {
@@ -228,5 +389,9 @@ export const analytics = {
       "/api/v1/analytics/churn-list",
       "staff"
     ),
+  serviceSummary: () =>
+    request<{ repair_orders_by_status: Record<string, number> }>(
+      "/api/v1/analytics/service-summary",
+      "staff"
+    ),
 };
-

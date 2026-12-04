@@ -28,6 +28,12 @@
     },
     "plugins": [
       "expo-secure-store"
-    ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "d30d456c-94f2-48e1-bec1-b933c24d8a23"
+      }
+    },
+    "owner": "ash9310036701"
   }
 }
