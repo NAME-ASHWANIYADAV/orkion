@@ -22,6 +22,17 @@ def upgrade() -> None:
     op.execute("CREATE EXTENSION IF NOT EXISTS vector")
     op.execute("CREATE EXTENSION IF NOT EXISTS pgcrypto")
 
+    # Create enum types idempotently
+    op.execute("DO $$ BEGIN CREATE TYPE staffrole AS ENUM ('service_advisor','salesperson','bdc_agent','service_manager','dealer_admin'); EXCEPTION WHEN duplicate_object THEN null; END $$")
+    op.execute("DO $$ BEGIN CREATE TYPE preferredchannel AS ENUM ('whatsapp','email','sms','push'); EXCEPTION WHEN duplicate_object THEN null; END $$")
+    op.execute("DO $$ BEGIN CREATE TYPE fueltype AS ENUM ('petrol','diesel','cng','electric','hybrid'); EXCEPTION WHEN duplicate_object THEN null; END $$")
+    op.execute("DO $$ BEGIN CREATE TYPE transmission AS ENUM ('manual','automatic'); EXCEPTION WHEN duplicate_object THEN null; END $$")
+    op.execute("DO $$ BEGIN CREATE TYPE ownershipstage AS ENUM ('delivery','first_weeks','routine','service_due','warranty_ending','out_of_warranty','replacement_window'); EXCEPTION WHEN duplicate_object THEN null; END $$")
+    op.execute("DO $$ BEGIN CREATE TYPE repairorderstatus AS ENUM ('open','in_progress','waiting_parts','ready','closed','cancelled'); EXCEPTION WHEN duplicate_object THEN null; END $$")
+    op.execute("DO $$ BEGIN CREATE TYPE servicetype AS ENUM ('routine','warranty','repair','recall','inspection'); EXCEPTION WHEN duplicate_object THEN null; END $$")
+    op.execute("DO $$ BEGIN CREATE TYPE appointmentstatus AS ENUM ('pending','confirmed','cancelled','completed','no_show'); EXCEPTION WHEN duplicate_object THEN null; END $$")
+    op.execute("DO $$ BEGIN CREATE TYPE doctype AS ENUM ('registration','insurance','puc','warranty_card','fastag','other'); EXCEPTION WHEN duplicate_object THEN null; END $$")
+
     op.create_table(
         "tenants",
         sa.Column("id", postgresql.UUID(as_uuid=True), primary_key=True, server_default=sa.text("gen_random_uuid()")),
@@ -43,7 +54,7 @@ def upgrade() -> None:
         sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now()),
         sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.func.now()),
     )
-    op.create_index("ix_stores_tenant_id", "stores", ["tenant_id"])
+    op.create_index("ix_stores_tenant_id", "stores", ["tenant_id"], if_not_exists=True)
 
     op.create_table(
         "staff_users",
@@ -58,8 +69,8 @@ def upgrade() -> None:
         sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now()),
         sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.func.now()),
     )
-    op.create_index("ix_staff_users_email", "staff_users", ["email"])
-    op.create_index("ix_staff_users_tenant_id", "staff_users", ["tenant_id"])
+    op.create_index("ix_staff_users_email", "staff_users", ["email"], if_not_exists=True)
+    op.create_index("ix_staff_users_tenant_id", "staff_users", ["tenant_id"], if_not_exists=True)
 
     op.create_table(
         "owner_accounts",
@@ -72,7 +83,7 @@ def upgrade() -> None:
         sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now()),
         sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.func.now()),
     )
-    op.create_index("ix_owner_accounts_email", "owner_accounts", ["email"])
+    op.create_index("ix_owner_accounts_email", "owner_accounts", ["email"], if_not_exists=True)
 
     op.create_table(
         "refresh_tokens",
@@ -97,8 +108,8 @@ def upgrade() -> None:
         sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now()),
         sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.func.now()),
     )
-    op.create_index("ix_customers_tenant_id", "customers", ["tenant_id"])
-    op.create_index("ix_customers_owner_account_id", "customers", ["owner_account_id"])
+    op.create_index("ix_customers_tenant_id", "customers", ["tenant_id"], if_not_exists=True)
+    op.create_index("ix_customers_owner_account_id", "customers", ["owner_account_id"], if_not_exists=True)
 
     op.create_table(
         "vehicle_models",
@@ -132,9 +143,9 @@ def upgrade() -> None:
         sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now()),
         sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.func.now()),
     )
-    op.create_index("ix_vehicles_tenant_id", "vehicles", ["tenant_id"])
-    op.create_index("ix_vehicles_customer_id", "vehicles", ["customer_id"])
-    op.create_index("ix_vehicles_vin", "vehicles", ["vin"])
+    op.create_index("ix_vehicles_tenant_id", "vehicles", ["tenant_id"], if_not_exists=True)
+    op.create_index("ix_vehicles_customer_id", "vehicles", ["customer_id"], if_not_exists=True)
+    op.create_index("ix_vehicles_vin", "vehicles", ["vin"], if_not_exists=True)
 
     op.create_table(
         "deals",
@@ -168,8 +179,8 @@ def upgrade() -> None:
         sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now()),
         sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.func.now()),
     )
-    op.create_index("ix_repair_orders_tenant_id", "repair_orders", ["tenant_id"])
-    op.create_index("ix_repair_orders_vehicle_id", "repair_orders", ["vehicle_id"])
+    op.create_index("ix_repair_orders_tenant_id", "repair_orders", ["tenant_id"], if_not_exists=True)
+    op.create_index("ix_repair_orders_vehicle_id", "repair_orders", ["vehicle_id"], if_not_exists=True)
 
     op.create_table(
         "workshop_slots",
@@ -182,7 +193,7 @@ def upgrade() -> None:
         sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now()),
         sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.func.now()),
     )
-    op.create_index("ix_workshop_slots_store_id", "workshop_slots", ["store_id"])
+    op.create_index("ix_workshop_slots_store_id", "workshop_slots", ["store_id"], if_not_exists=True)
 
     op.create_table(
         "appointments",
@@ -223,8 +234,8 @@ def upgrade() -> None:
         sa.Column("idempotency_key", sa.String(255), nullable=False, unique=True),
         sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now()),
     )
-    op.create_index("ix_events_tenant_id", "events", ["tenant_id"])
-    op.create_index("ix_events_event_type", "events", ["event_type"])
+    op.create_index("ix_events_tenant_id", "events", ["tenant_id"], if_not_exists=True)
+    op.create_index("ix_events_event_type", "events", ["event_type"], if_not_exists=True)
 
     op.create_table(
         "audit_log",

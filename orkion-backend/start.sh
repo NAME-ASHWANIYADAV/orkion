@@ -3,31 +3,81 @@ set -e
 
 echo "Running database migrations..."
 
-# Check if alembic_version table exists (i.e., if any migration ran before)
-python -c "
+# Check if core tables exist but alembic_version is empty (partial migration state)
+python << 'EOF'
+import os, asyncio, sys
+from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy import text
+
+async def check_and_stamp():
+    url = os.environ["DATABASE_URL"]
+    engine = create_async_engine(url)
+    async with engine.connect() as conn:
+        # Check if 'tenants' table exists
+        r = await conn.execute(text(
+            "SELECT COUNT(*) FROM information_schema.tables "
+            "WHERE table_name='tenants' AND table_schema='public'"
+        ))
+        tables_exist = r.scalar() > 0
+
+        if tables_exist:
+            # Check if alembic_version has an entry
+            try:
+                r2 = await conn.execute(text("SELECT COUNT(*) FROM alembic_version"))
+                alembic_count = r2.scalar()
+            except Exception:
+                alembic_count = 0
+
+            if alembic_count == 0:
+                print("PARTIAL_MIGRATION_DETECTED")
+            else:
+                print("ALEMBIC_OK")
+        else:
+            print("FRESH_DB")
+    await engine.dispose()
+
+result = asyncio.run(check_and_stamp())
+EOF
+
+STAMP_STATUS=$(python << 'EOF'
 import os, asyncio
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy import text
 
 async def check():
-    url = os.environ['DATABASE_URL']
+    url = os.environ["DATABASE_URL"]
     engine = create_async_engine(url)
     async with engine.connect() as conn:
-        try:
-            result = await conn.execute(text(\"SELECT version_num FROM alembic_version LIMIT 1\"))
-            rows = result.fetchall()
-            print('VERSION:' + (rows[0][0] if rows else 'EMPTY'))
-        except Exception:
-            print('VERSION:NOTEXIST')
+        r = await conn.execute(text(
+            "SELECT COUNT(*) FROM information_schema.tables "
+            "WHERE table_name='tenants' AND table_schema='public'"
+        ))
+        tables_exist = r.scalar() > 0
+        if tables_exist:
+            try:
+                r2 = await conn.execute(text("SELECT COUNT(*) FROM alembic_version"))
+                alembic_count = r2.scalar()
+            except Exception:
+                alembic_count = 0
+            if alembic_count == 0:
+                print("PARTIAL")
+            else:
+                print("OK")
+        else:
+            print("FRESH")
     await engine.dispose()
 
 asyncio.run(check())
-" 2>/dev/null | grep -q "VERSION:EMPTY" && {
-    echo "Partial migration detected (alembic_version empty). Stamping head..."
-    alembic stamp head
-}
+EOF
+)
 
-# Now run migrations normally (will be no-op if already at head)
+echo "DB state: $STAMP_STATUS"
+
+if [ "$STAMP_STATUS" = "PARTIAL" ]; then
+    echo "Partial migration detected — stamping head to sync alembic state..."
+    alembic stamp head
+fi
+
 alembic upgrade head
 
 echo "Starting server..."
