@@ -155,12 +155,12 @@ async def upload_document(
     return _doc_to_out(doc)
 
 
-@router.delete("/{document_id}", status_code=204)
+@router.delete("/{document_id}", status_code=200)
 async def delete_document(
     document_id: uuid.UUID,
     owner: Annotated[OwnerAccount, Depends(get_current_owner)],
     session: Annotated[AsyncSession, Depends(get_session)],
-) -> None:
+) -> dict:
     customer = await _owner_customer(owner, session)
     if not customer:
         raise HTTPException(status_code=404, detail="Not found")
@@ -171,3 +171,4 @@ async def delete_document(
 
     await session.delete(doc)
     await session.commit()
+    return {"deleted": True}
