@@ -291,14 +291,9 @@ async def seed():
             {
                 "tenant_id": t1.id,
                 "customer_id": cust_a.id,
-                "store_id": s1.id,
                 "salesperson_id": salesperson.id,
                 "sale_price": 1150000,
-                "discount": 25000,
-                "finance_type": "loan",
-                "emi_amount": 22000,
-                "loan_tenure_months": 60,
-            },
+            }
         )
         deal_b, _ = await get_or_create(
             session, Deal,
@@ -306,12 +301,9 @@ async def seed():
             {
                 "tenant_id": t1.id,
                 "customer_id": cust_b.id,
-                "store_id": s1.id,
                 "salesperson_id": salesperson.id,
                 "sale_price": 650000,
-                "discount": 10000,
-                "finance_type": "cash",
-            },
+            }
         )
 
         print("Seeding repair orders...")
@@ -406,4 +398,5 @@ async def seed():
 
 if __name__ == "__main__":
     asyncio.run(seed())
+
 
