@@ -1,5 +1,8 @@
+import asyncio
+import pathlib
 from contextlib import asynccontextmanager
 
+import httpx
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
@@ -9,14 +12,25 @@ from app.core.config import settings
 from app.db.session import engine
 from app.db.base import Base
 
-import pathlib
+
+async def _self_ping():
+    """Ping own health endpoint every 5 minutes to prevent Render free-tier sleep."""
+    await asyncio.sleep(60)  # wait 1 min after startup before first ping
+    async with httpx.AsyncClient() as client:
+        while True:
+            try:
+                await client.get("https://orkion.onrender.com/api/v1/health", timeout=10)
+            except Exception:
+                pass
+            await asyncio.sleep(300)  # 5 minutes
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Ensure upload dir exists
     pathlib.Path(settings.UPLOAD_DIR).mkdir(parents=True, exist_ok=True)
+    task = asyncio.create_task(_self_ping())
     yield
+    task.cancel()
 
 
 app = FastAPI(
