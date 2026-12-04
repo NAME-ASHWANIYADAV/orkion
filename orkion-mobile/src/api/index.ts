@@ -1,27 +1,27 @@
-import request from "./client";
+﻿import request from "./client";
 export { getOwnerToken, setOwnerToken, getStaffToken, setStaffToken, clearTokens } from "./client";
 
-// ── Auth ──────────────────────────────────────────────────────────────────────
+// â”€â”€ Auth â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 export const auth = {
   ownerRegister: (data: { full_name: string; email: string; password: string; phone?: string }) =>
-    request<{ access_token: string }>("/auth/owner/register", "none", {
+    request<{ access_token: string }>("/api/v1/auth/owner/register", "none", {
       method: "POST",
       body: JSON.stringify(data),
     }),
   ownerLogin: (email: string, password: string) =>
-    request<{ access_token: string }>("/auth/owner/login", "none", {
+    request<{ access_token: string }>("/api/v1/auth/owner/login", "none", {
       method: "POST",
       body: JSON.stringify({ email, password }),
     }),
   staffLogin: (email: string, password: string) =>
-    request<{ access_token: string }>("/auth/staff/login", "none", {
+    request<{ access_token: string }>("/api/v1/auth/staff/login", "none", {
       method: "POST",
       body: JSON.stringify({ email, password }),
     }),
 };
 
-// ── Owner ─────────────────────────────────────────────────────────────────────
+// â”€â”€ Owner â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 export interface OwnerProfile {
   id: string;
@@ -36,7 +36,7 @@ export const owner = {
   getProfile: () => request<OwnerProfile>("/api/v1/owners/me"),
 };
 
-// ── Vehicles ──────────────────────────────────────────────────────────────────
+// â”€â”€ Vehicles â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 export interface VehicleModel {
   make: string;
@@ -76,7 +76,7 @@ export const vehicles = {
   get: (id: string) => request<VehicleDetail>(`/api/v1/vehicles/${id}`),
 };
 
-// ── Documents ─────────────────────────────────────────────────────────────────
+// â”€â”€ Documents â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 export interface DocumentItem {
   id: string;
@@ -93,7 +93,7 @@ export const documents = {
   delete: (docId: string) => request<void>(`/api/v1/documents/${docId}`, "owner", { method: "DELETE" }),
 };
 
-// ── Loyalty ───────────────────────────────────────────────────────────────────
+// â”€â”€ Loyalty â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 export interface LedgerEntry {
   id: string;
@@ -118,7 +118,7 @@ export const loyalty = {
   getMe: () => request<LoyaltyData>("/api/v1/loyalty/me"),
 };
 
-// ── Service ───────────────────────────────────────────────────────────────────
+// â”€â”€ Service â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 export interface Appointment {
   id: string;
@@ -136,7 +136,7 @@ export const service = {
   myAppointments: () => request<Appointment[]>("/api/v1/service/my-appointments"),
 };
 
-// ── Cases ─────────────────────────────────────────────────────────────────────
+// â”€â”€ Cases â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 export interface CaseItem {
   id: string;
@@ -156,7 +156,7 @@ export const cases = {
     }),
 };
 
-// ── AI Chat ───────────────────────────────────────────────────────────────────
+// â”€â”€ AI Chat â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 export interface ChatMessage {
   id: string;
@@ -174,7 +174,7 @@ export const chat = {
   history: () => request<ChatMessage[]>("/api/v1/ai/chat/history"),
 };
 
-// ── Preferences ───────────────────────────────────────────────────────────────
+// â”€â”€ Preferences â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 export interface Preferences {
   marketing_consent: boolean;
@@ -193,7 +193,7 @@ export const preferences = {
     }),
 };
 
-// ── Staff ─────────────────────────────────────────────────────────────────────
+// â”€â”€ Staff â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 export interface Customer {
   id: string;
@@ -229,3 +229,4 @@ export const analytics = {
       "staff"
     ),
 };
+
