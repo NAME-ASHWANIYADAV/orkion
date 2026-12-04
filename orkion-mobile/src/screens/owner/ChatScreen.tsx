@@ -1,19 +1,29 @@
 import React, { useEffect, useState, useRef } from "react";
 import {
-  View, Text, StyleSheet, FlatList, TextInput,
+  View, Text, StyleSheet, FlatList, TextInput, ScrollView, Alert,
   TouchableOpacity, KeyboardAvoidingView, Platform, ActivityIndicator,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { chat } from "@/api";
+import { chat, cases } from "@/api";
 import type { ChatMessage } from "@/api";
 import Header from "@/components/Header";
 import { colors, spacing, radius } from "@/theme";
+
+// Quick replies the owner can tap instead of typing. The last one hands the
+// thread to a person.
+const QUICK_REPLIES = [
+  "When is my next service?",
+  "What is still under warranty?",
+  "Book a service",
+  "Talk to a person",
+];
 
 export default function ChatScreen() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
+  const [handedOff, setHandedOff] = useState(false);
   const flatRef = useRef<FlatList>(null);
 
   useEffect(() => {
@@ -22,6 +32,43 @@ export default function ChatScreen() {
       .catch(() => {})
       .finally(() => setLoading(false));
   }, []);
+
+  /** F10: put a person into this thread. The hand-off becomes a task the staff
+   *  console picks up, carrying the last thing the owner said as context. */
+  const handOffToPerson = async () => {
+    if (sending || handedOff) return;
+    const lastOwnerMessage = [...messages].reverse().find((m) => m.role === "user");
+    setSending(true);
+    try {
+      await cases.submit({
+        title: "Owner asked to talk to a person",
+        description: lastOwnerMessage
+          ? `Asked in chat. Their last message: "${lastOwnerMessage.content}"`
+          : "Asked in chat, with nothing said before it.",
+        priority: "high",
+      });
+      setHandedOff(true);
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `handoff-${Date.now()}`,
+          role: "assistant",
+          content:
+            "I have passed this to an advisor who already has your car's history, so you will not have to repeat yourself. They will reply here in this same thread.",
+          created_at: new Date().toISOString(),
+        },
+      ]);
+    } catch (e: any) {
+      Alert.alert("Could not reach an advisor", e.message);
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const onQuickReply = (text: string) => {
+    if (text === "Talk to a person") return handOffToPerson();
+    setInput(text);
+  };
 
   const send = async () => {
     const text = input.trim();
@@ -102,6 +149,47 @@ export default function ChatScreen() {
         />
       )}
 
+      {/* Quick replies */}
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={styles.quickRow}
+        keyboardShouldPersistTaps="handled"
+      >
+        {QUICK_REPLIES.map((q) => {
+          const isHandoff = q === "Talk to a person";
+          const disabled = isHandoff && handedOff;
+          return (
+            <TouchableOpacity
+              key={q}
+              onPress={() => onQuickReply(q)}
+              disabled={disabled || sending}
+              style={[
+                styles.quickChip,
+                isHandoff && styles.quickChipPerson,
+                disabled && styles.quickChipDone,
+              ]}
+            >
+              {isHandoff ? (
+                <Ionicons
+                  name={disabled ? "checkmark" : "person-outline"}
+                  size={12}
+                  color={disabled ? colors.textFaint : colors.amber}
+                />
+              ) : null}
+              <Text
+                style={[
+                  styles.quickText,
+                  isHandoff && { color: disabled ? colors.textFaint : colors.amber },
+                ]}
+              >
+                {disabled ? "An advisor is joining" : q}
+              </Text>
+            </TouchableOpacity>
+          );
+        })}
+      </ScrollView>
+
       {/* Input */}
       <View style={styles.inputRow}>
         <TextInput
@@ -154,6 +242,21 @@ const styles = StyleSheet.create({
   userText: { color: "#000", fontWeight: "500" },
   emptyWrap: { flex: 1, alignItems: "center", justifyContent: "center", paddingTop: 80, gap: spacing.sm },
   emptyText: { color: colors.textMuted, fontSize: 14, textAlign: "center" },
+  quickRow: { paddingHorizontal: spacing.md, paddingVertical: spacing.sm, gap: 7 },
+  quickChip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: radius.full,
+    backgroundColor: "rgba(255,255,255,0.05)",
+    borderWidth: 1,
+    borderColor: colors.cardBorder,
+  },
+  quickChipPerson: { borderColor: `${colors.amber}45`, backgroundColor: `${colors.amber}12` },
+  quickChipDone: { borderColor: colors.cardBorder, backgroundColor: "rgba(255,255,255,0.03)" },
+  quickText: { color: colors.textMuted, fontSize: 12 },
   inputRow: {
     flexDirection: "row",
     alignItems: "flex-end",
