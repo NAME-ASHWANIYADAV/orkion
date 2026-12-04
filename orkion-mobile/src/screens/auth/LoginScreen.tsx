@@ -8,34 +8,62 @@ import { auth, setOwnerToken, setStaffToken } from "@/api";
 import Button from "@/components/Button";
 import { colors, radius, spacing } from "@/theme";
 
+// The seeded demo accounts, so nobody has to type them on a phone keyboard.
+const DEMO_ACCOUNTS: Record<"owner" | "staff", Array<{ label: string; email: string; password: string }>> = {
+  owner: [
+    { label: "Arjun — highway driver", email: "arjun.sharma@demo.in", password: "Demo@1234" },
+    { label: "Priya — city driver", email: "priya.mehta@demo.in", password: "Demo@1234" },
+  ],
+  staff: [
+    { label: "Rahul — dealer admin", email: "rahul.sharma@prestige.in", password: "Orkion@123" },
+    { label: "Anjali — service advisor", email: "anjali.singh@prestige.in", password: "Orkion@123" },
+  ],
+};
+
 export default function LoginScreen() {
   const navigation = useNavigation<any>();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [mode, setMode] = useState<"owner" | "staff">("owner");
+  const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
 
-  const handleLogin = async () => {
-    if (!email.trim() || !password.trim()) {
+  const signIn = async (rawEmail: string, rawPassword: string) => {
+    // Phone keyboards readily add a trailing space or capital, and the server
+    // only ever sees the result, so clean both fields before sending.
+    const e = rawEmail.trim().toLowerCase();
+    const p = rawPassword.trim();
+    if (!e || !p) {
       Alert.alert("Required", "Enter your email and password.");
       return;
     }
     setLoading(true);
     try {
       if (mode === "owner") {
-        const { access_token } = await auth.ownerLogin(email.trim(), password);
+        const { access_token } = await auth.ownerLogin(e, p);
         await setOwnerToken(access_token);
         navigation.replace("OwnerTabs");
       } else {
-        const { access_token } = await auth.staffLogin(email.trim(), password);
+        const { access_token } = await auth.staffLogin(e, p);
         await setStaffToken(access_token);
         navigation.replace("StaffTabs");
       }
-    } catch (e: any) {
-      Alert.alert("Login failed", e.message || "Invalid credentials");
+    } catch (err: any) {
+      Alert.alert(
+        "Login failed",
+        `${err.message || "Invalid credentials"}\n\nSigning in as ${e}`
+      );
     } finally {
       setLoading(false);
     }
+  };
+
+  const handleLogin = () => signIn(email, password);
+
+  const useDemo = (account: { email: string; password: string }) => {
+    setEmail(account.email);
+    setPassword(account.password);
+    signIn(account.email, account.password);
   };
 
   return (
@@ -86,14 +114,28 @@ export default function LoginScreen() {
           />
 
           <Text style={[styles.inputLabel, { marginTop: spacing.md }]}>Password</Text>
-          <TextInput
-            style={styles.input}
-            value={password}
-            onChangeText={setPassword}
-            placeholder="••••••••"
-            placeholderTextColor={colors.textFaint}
-            secureTextEntry
-          />
+          <View style={styles.passwordWrap}>
+            <TextInput
+              style={[styles.input, styles.passwordInput]}
+              value={password}
+              onChangeText={setPassword}
+              placeholder="••••••••"
+              placeholderTextColor={colors.textFaint}
+              secureTextEntry={!showPassword}
+              autoCapitalize="none"
+              autoCorrect={false}
+              spellCheck={false}
+              textContentType="password"
+              onSubmitEditing={handleLogin}
+            />
+            <TouchableOpacity
+              onPress={() => setShowPassword((v) => !v)}
+              style={styles.eyeBtn}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            >
+              <Text style={styles.eyeText}>{showPassword ? "Hide" : "Show"}</Text>
+            </TouchableOpacity>
+          </View>
 
           <Button
             label={`Sign in as ${mode === "owner" ? "Vehicle Owner" : "Staff"}`}
@@ -101,6 +143,25 @@ export default function LoginScreen() {
             loading={loading}
             style={{ marginTop: spacing.lg }}
           />
+        </View>
+
+        {/* One-tap demo sign-in */}
+        <View style={styles.demoBox}>
+          <Text style={styles.demoTitle}>Demo accounts</Text>
+          {DEMO_ACCOUNTS[mode].map((acc) => (
+            <TouchableOpacity
+              key={acc.email}
+              style={styles.demoBtn}
+              onPress={() => useDemo(acc)}
+              disabled={loading}
+            >
+              <View style={{ flex: 1 }}>
+                <Text style={styles.demoLabel}>{acc.label}</Text>
+                <Text style={styles.demoEmail}>{acc.email}</Text>
+              </View>
+              <Text style={styles.demoGo}>Sign in</Text>
+            </TouchableOpacity>
+          ))}
         </View>
 
         {/* Register link (owner only) */}
@@ -149,6 +210,36 @@ const styles = StyleSheet.create({
     color: colors.text,
     fontSize: 15,
   },
+  passwordWrap: { justifyContent: "center" },
+  passwordInput: { paddingRight: 62 },
+  eyeBtn: { position: "absolute", right: 14 },
+  eyeText: { color: colors.teal, fontSize: 13, fontWeight: "600" },
+  demoBox: {
+    marginTop: spacing.lg,
+    padding: spacing.md,
+    backgroundColor: "rgba(255,255,255,0.04)",
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.cardBorder,
+  },
+  demoTitle: {
+    color: colors.textFaint,
+    fontSize: 11,
+    fontWeight: "600",
+    letterSpacing: 1,
+    textTransform: "uppercase",
+    marginBottom: spacing.sm,
+  },
+  demoBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingVertical: 10,
+    borderTopWidth: 1,
+    borderTopColor: colors.cardBorder,
+  },
+  demoLabel: { color: colors.text, fontSize: 14, fontWeight: "500" },
+  demoEmail: { color: colors.textFaint, fontSize: 11, marginTop: 1 },
+  demoGo: { color: colors.teal, fontSize: 13, fontWeight: "600" },
   registerLink: { marginTop: spacing.lg, alignItems: "center" },
   registerText: { color: colors.textMuted, fontSize: 14 },
 });
