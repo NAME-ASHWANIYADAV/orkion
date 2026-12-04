@@ -380,7 +380,6 @@ async def seed():
                 if not existing.scalar_one_or_none():
                     session.add(WorkshopSlot(
                         store_id=s1.id,
-                        tenant_id=t1.id,
                         slot_date=slot_date,
                         slot_time=slot_time_val,
                         duration_minutes=60,
@@ -398,5 +397,6 @@ async def seed():
 
 if __name__ == "__main__":
     asyncio.run(seed())
+
 
 
