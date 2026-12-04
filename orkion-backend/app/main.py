@@ -52,20 +52,20 @@ app.add_middleware(
 pathlib.Path(settings.UPLOAD_DIR).mkdir(parents=True, exist_ok=True)
 app.mount("/files", StaticFiles(directory=settings.UPLOAD_DIR), name="files")
 
-# Routers — all under /api/v1
+# Routers — auth needs /api/v1 prefix; others already have it in their own prefix
 app.include_router(auth.router, prefix="/api/v1")
-app.include_router(owners.router, prefix="/api/v1")
-app.include_router(vehicles.router, prefix="/api/v1")
-app.include_router(staff.router, prefix="/api/v1")
-app.include_router(admin.router, prefix="/api/v1")
-app.include_router(ai_routes.router, prefix="/api/v1")
-app.include_router(insights.router, prefix="/api/v1")
-app.include_router(documents.router, prefix="/api/v1")
-app.include_router(loyalty.router, prefix="/api/v1")
-app.include_router(service_routes.router, prefix="/api/v1")
-app.include_router(cases.router, prefix="/api/v1")
-app.include_router(preferences.router, prefix="/api/v1")
-app.include_router(analytics.router, prefix="/api/v1")
+app.include_router(owners.router)
+app.include_router(vehicles.router)
+app.include_router(staff.router)
+app.include_router(admin.router)
+app.include_router(ai_routes.router)
+app.include_router(insights.router)
+app.include_router(documents.router)
+app.include_router(loyalty.router)
+app.include_router(service_routes.router)
+app.include_router(cases.router)
+app.include_router(preferences.router)
+app.include_router(analytics.router)
 
 
 @app.get("/api/v1/health", tags=["health"])
