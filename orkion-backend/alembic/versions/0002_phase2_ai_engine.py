@@ -22,7 +22,7 @@ def upgrade() -> None:
     op.create_table(
         "owner_twins",
         sa.Column("id", postgresql.UUID(as_uuid=True), primary_key=True, server_default=sa.text("gen_random_uuid()")),
-        sa.Column("tenant_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("tenants.id"), nullable=False, index=True),
+        sa.Column("tenant_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("tenants.id"), nullable=False),
         sa.Column("customer_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("customers.id"), nullable=False, unique=True),
         sa.Column("vehicle_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("vehicles.id"), nullable=True),
 
@@ -72,15 +72,15 @@ def upgrade() -> None:
         sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now()),
         sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.func.now()),
     )
-    op.create_index("ix_owner_twins_tenant_id", "owner_twins", ["tenant_id"])
-    op.create_index("ix_owner_twins_customer_id", "owner_twins", ["customer_id"])
+    op.create_index("ix_owner_twins_tenant_id", "owner_twins", ["tenant_id"], if_not_exists=True)
+    op.create_index("ix_owner_twins_customer_id", "owner_twins", ["customer_id"], if_not_exists=True)
 
     # Conversations
     op.create_table(
         "conversations",
         sa.Column("id", postgresql.UUID(as_uuid=True), primary_key=True, server_default=sa.text("gen_random_uuid()")),
-        sa.Column("tenant_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("tenants.id"), nullable=False, index=True),
-        sa.Column("customer_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("customers.id"), nullable=False, index=True),
+        sa.Column("tenant_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("tenants.id"), nullable=False),
+        sa.Column("customer_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("customers.id"), nullable=False),
         sa.Column("status", sa.String(20), server_default="active"),  # active / human_takeover / closed
         sa.Column("assigned_staff_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("staff_users.id"), nullable=True),
         sa.Column("ai_summary", sa.Text(), nullable=True),
@@ -92,21 +92,21 @@ def upgrade() -> None:
     op.create_table(
         "messages",
         sa.Column("id", postgresql.UUID(as_uuid=True), primary_key=True, server_default=sa.text("gen_random_uuid()")),
-        sa.Column("conversation_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("conversations.id"), nullable=False, index=True),
+        sa.Column("conversation_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("conversations.id"), nullable=False),
         sa.Column("role", sa.String(20), nullable=False),  # owner / assistant / staff / system
         sa.Column("content", sa.Text(), nullable=False),
         sa.Column("channel", sa.String(20), nullable=True),  # app / whatsapp / email / sms
         sa.Column("metadata_json", postgresql.JSON(), nullable=True, server_default="{}"),
         sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now()),
     )
-    op.create_index("ix_messages_conversation_id", "messages", ["conversation_id"])
+    op.create_index("ix_messages_conversation_id", "messages", ["conversation_id"], if_not_exists=True)
 
     # Support cases (complaints)
     op.create_table(
         "cases",
         sa.Column("id", postgresql.UUID(as_uuid=True), primary_key=True, server_default=sa.text("gen_random_uuid()")),
-        sa.Column("tenant_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("tenants.id"), nullable=False, index=True),
-        sa.Column("customer_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("customers.id"), nullable=False, index=True),
+        sa.Column("tenant_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("tenants.id"), nullable=False),
+        sa.Column("customer_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("customers.id"), nullable=False),
         sa.Column("conversation_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("conversations.id"), nullable=True),
         sa.Column("status", sa.String(20), server_default="open"),  # open / in_progress / resolved / closed
         sa.Column("priority", sa.String(10), server_default="normal"),  # low / normal / high
@@ -150,7 +150,7 @@ def upgrade() -> None:
     op.create_table(
         "loyalty_ledger",
         sa.Column("id", postgresql.UUID(as_uuid=True), primary_key=True, server_default=sa.text("gen_random_uuid()")),
-        sa.Column("loyalty_account_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("loyalty_accounts.id"), nullable=False, index=True),
+        sa.Column("loyalty_account_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("loyalty_accounts.id"), nullable=False),
         sa.Column("event_type", sa.String(50), nullable=False),  # earn / redeem / expire
         sa.Column("points", sa.Integer(), nullable=False),
         sa.Column("description", sa.String(255), nullable=True),
@@ -200,7 +200,7 @@ def upgrade() -> None:
         sa.Column("sent_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now()),
     )
-    op.create_index("ix_message_outbox_customer_id", "message_outbox", ["customer_id"])
+    op.create_index("ix_message_outbox_customer_id", "message_outbox", ["customer_id"], if_not_exists=True)
 
     # Accessories
     op.create_table(
@@ -219,7 +219,7 @@ def upgrade() -> None:
     op.create_table(
         "valuations",
         sa.Column("id", postgresql.UUID(as_uuid=True), primary_key=True, server_default=sa.text("gen_random_uuid()")),
-        sa.Column("vehicle_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("vehicles.id"), nullable=False, index=True),
+        sa.Column("vehicle_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("vehicles.id"), nullable=False),
         sa.Column("estimated_low", sa.Numeric(12, 2), nullable=False),
         sa.Column("estimated_high", sa.Numeric(12, 2), nullable=False),
         sa.Column("source", sa.String(50), server_default="mock"),
@@ -245,7 +245,7 @@ def upgrade() -> None:
     op.create_table(
         "consent_audit",
         sa.Column("id", postgresql.UUID(as_uuid=True), primary_key=True, server_default=sa.text("gen_random_uuid()")),
-        sa.Column("customer_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("customers.id"), nullable=False, index=True),
+        sa.Column("customer_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("customers.id"), nullable=False),
         sa.Column("consent_type", sa.String(50), nullable=False),
         sa.Column("old_value", sa.Boolean(), nullable=True),
         sa.Column("new_value", sa.Boolean(), nullable=False),
@@ -258,7 +258,7 @@ def upgrade() -> None:
     op.create_table(
         "kpi_snapshots",
         sa.Column("id", postgresql.UUID(as_uuid=True), primary_key=True, server_default=sa.text("gen_random_uuid()")),
-        sa.Column("tenant_id", postgresql.UUID(as_uuid=True), nullable=False, index=True),
+        sa.Column("tenant_id", postgresql.UUID(as_uuid=True), nullable=False),
         sa.Column("snapshot_date", sa.Date(), nullable=False),
         sa.Column("metrics_json", postgresql.JSON(), nullable=False, server_default="{}"),
         sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now()),

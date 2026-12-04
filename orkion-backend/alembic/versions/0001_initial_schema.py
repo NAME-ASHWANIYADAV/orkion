@@ -54,7 +54,7 @@ def upgrade() -> None:
     op.create_table(
         "stores",
         sa.Column("id", postgresql.UUID(as_uuid=True), primary_key=True, server_default=sa.text("gen_random_uuid()")),
-        sa.Column("tenant_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("tenants.id"), nullable=False, index=True),
+        sa.Column("tenant_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("tenants.id"), nullable=False),
         sa.Column("name", sa.String(255), nullable=False),
         sa.Column("address", sa.String(500), nullable=True),
         sa.Column("city", sa.String(100), nullable=True),
