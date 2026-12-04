@@ -1,8 +1,11 @@
+import hmac
+import logging
+import subprocess
 import uuid
 from datetime import datetime, timezone
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -13,6 +16,8 @@ from app.models.events import Event
 from app.models.staff import StaffRole, StaffUser
 
 router = APIRouter(prefix="/api/v1/admin", tags=["admin"])
+
+_log = logging.getLogger(__name__)
 
 
 class EventPayload(BaseModel):
@@ -88,6 +93,28 @@ async def demo_status(
     }
 
 
+@router.post("/bootstrap-seed")
+async def bootstrap_seed(
+    x_bootstrap_token: Annotated[str | None, Header()] = None,
+    db: Annotated[AsyncSession, Depends(get_session)] = None,
+):
+    """One-time seed when no staff users exist. Requires X-Bootstrap-Token header."""
+    token = getattr(settings, "BOOTSTRAP_TOKEN", None)
+    if not token or not x_bootstrap_token or not hmac.compare_digest(x_bootstrap_token, token):
+        raise HTTPException(status_code=403, detail="Invalid or missing bootstrap token")
+    count = (await db.execute(select(StaffUser))).scalars().all()
+    if count:
+        raise HTTPException(status_code=403, detail="Already seeded — use /seed with dealer_admin token")
+    result = subprocess.run(
+        ["python", "scripts/seed.py"],
+        capture_output=True, text=True, cwd="/app",
+    )
+    _log.info("bootstrap-seed stdout: %s", result.stdout[-2000:])
+    if result.returncode != 0:
+        _log.error("bootstrap-seed stderr: %s", result.stderr[-500:])
+    return {"status": "ok" if result.returncode == 0 else "error"}
+
+
 @router.post("/seed")
 async def trigger_seed(
     staff: Annotated[StaffUser, Depends(get_current_staff)],
@@ -98,7 +125,6 @@ async def trigger_seed(
     if staff.role != StaffRole.dealer_admin:
         raise HTTPException(status_code=403, detail="Only dealer_admin can trigger seed")
 
-    import subprocess
     result = subprocess.run(
         ["python", "scripts/seed.py"],
         capture_output=True,
