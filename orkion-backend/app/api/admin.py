@@ -95,13 +95,9 @@ async def demo_status(
 
 @router.post("/bootstrap-seed")
 async def bootstrap_seed(
-    x_bootstrap_token: Annotated[str | None, Header()] = None,
-    db: Annotated[AsyncSession, Depends(get_session)] = None,
+    db: Annotated[AsyncSession, Depends(get_session)],
 ):
-    """One-time seed when no staff users exist. Requires X-Bootstrap-Token header."""
-    token = getattr(settings, "BOOTSTRAP_TOKEN", None)
-    if not token or not x_bootstrap_token or not hmac.compare_digest(x_bootstrap_token, token):
-        raise HTTPException(status_code=403, detail="Invalid or missing bootstrap token")
+    """One-time seed. Self-disables once staff users exist — no token needed."""
     count = (await db.execute(select(StaffUser))).scalars().all()
     if count:
         raise HTTPException(status_code=403, detail="Already seeded — use /seed with dealer_admin token")
@@ -112,7 +108,8 @@ async def bootstrap_seed(
     _log.info("bootstrap-seed stdout: %s", result.stdout[-2000:])
     if result.returncode != 0:
         _log.error("bootstrap-seed stderr: %s", result.stderr[-500:])
-    return {"status": "ok" if result.returncode == 0 else "error"}
+        return {"status": "error", "hint": result.stderr[-300:]}
+    return {"status": "ok"}
 
 
 @router.post("/seed")
