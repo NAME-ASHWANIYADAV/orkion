@@ -40,16 +40,6 @@ def upgrade() -> None:
     op.execute("CREATE EXTENSION IF NOT EXISTS vector")
     op.execute("CREATE EXTENSION IF NOT EXISTS pgcrypto")
 
-    # Create enum types idempotently
-    op.execute("DO $$ BEGIN CREATE TYPE staffrole AS ENUM ('service_advisor','salesperson','bdc_agent','service_manager','dealer_admin'); EXCEPTION WHEN duplicate_object THEN null; END $$")
-    op.execute("DO $$ BEGIN CREATE TYPE preferredchannel AS ENUM ('whatsapp','email','sms','push'); EXCEPTION WHEN duplicate_object THEN null; END $$")
-    op.execute("DO $$ BEGIN CREATE TYPE fueltype AS ENUM ('petrol','diesel','cng','electric','hybrid'); EXCEPTION WHEN duplicate_object THEN null; END $$")
-    op.execute("DO $$ BEGIN CREATE TYPE transmission AS ENUM ('manual','automatic'); EXCEPTION WHEN duplicate_object THEN null; END $$")
-    op.execute("DO $$ BEGIN CREATE TYPE ownershipstage AS ENUM ('delivery','first_weeks','routine','service_due','warranty_ending','out_of_warranty','replacement_window'); EXCEPTION WHEN duplicate_object THEN null; END $$")
-    op.execute("DO $$ BEGIN CREATE TYPE repairorderstatus AS ENUM ('open','in_progress','waiting_parts','ready','closed','cancelled'); EXCEPTION WHEN duplicate_object THEN null; END $$")
-    op.execute("DO $$ BEGIN CREATE TYPE servicetype AS ENUM ('routine','warranty','repair','recall','inspection'); EXCEPTION WHEN duplicate_object THEN null; END $$")
-    op.execute("DO $$ BEGIN CREATE TYPE appointmentstatus AS ENUM ('pending','confirmed','cancelled','completed','no_show'); EXCEPTION WHEN duplicate_object THEN null; END $$")
-    op.execute("DO $$ BEGIN CREATE TYPE doctype AS ENUM ('registration','insurance','puc','warranty_card','fastag','other'); EXCEPTION WHEN duplicate_object THEN null; END $$")
 
     op.create_table(
         "tenants",
@@ -79,7 +69,7 @@ def upgrade() -> None:
         sa.Column("id", postgresql.UUID(as_uuid=True), primary_key=True, server_default=sa.text("gen_random_uuid()")),
         sa.Column("tenant_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("tenants.id"), nullable=False),
         sa.Column("store_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("stores.id"), nullable=False),
-        sa.Column("role", sa.Enum("service_advisor", "salesperson", "bdc_agent", "service_manager", "dealer_admin", name="staffrole", create_type=False), nullable=False),
+        sa.Column("role", sa.Enum("service_advisor", "salesperson", "bdc_agent", "service_manager", "dealer_admin", name="staffrole"), nullable=False),
         sa.Column("full_name", sa.String(255), nullable=False),
         sa.Column("email", sa.String(255), nullable=False, unique=True),
         sa.Column("hashed_password", sa.String(255), nullable=False),
@@ -118,7 +108,7 @@ def upgrade() -> None:
         sa.Column("id", postgresql.UUID(as_uuid=True), primary_key=True, server_default=sa.text("gen_random_uuid()")),
         sa.Column("tenant_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("tenants.id"), nullable=False),
         sa.Column("owner_account_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("owner_accounts.id"), nullable=False),
-        sa.Column("preferred_channel", sa.Enum("whatsapp", "email", "sms", "push", name="preferredchannel", create_type=False), server_default="email"),
+        sa.Column("preferred_channel", sa.Enum("whatsapp", "email", "sms", "push", name="preferredchannel"), server_default="email"),
         sa.Column("preferred_language", sa.String(10), server_default="en"),
         sa.Column("marketing_consent", sa.Boolean(), server_default="false"),
         sa.Column("service_consent", sa.Boolean(), server_default="true"),
@@ -136,8 +126,8 @@ def upgrade() -> None:
         sa.Column("model", sa.String(100), nullable=False),
         sa.Column("variant", sa.String(100), nullable=True),
         sa.Column("year", sa.Integer(), nullable=False),
-        sa.Column("fuel_type", sa.Enum("petrol", "diesel", "cng", "electric", "hybrid", name="fueltype", create_type=False), server_default="petrol"),
-        sa.Column("transmission", sa.Enum("manual", "automatic", name="transmission", create_type=False), server_default="manual"),
+        sa.Column("fuel_type", sa.Enum("petrol", "diesel", "cng", "electric", "hybrid", name="fueltype"), server_default="petrol"),
+        sa.Column("transmission", sa.Enum("manual", "automatic", name="transmission"), server_default="manual"),
         sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now()),
         sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.func.now()),
     )
@@ -155,7 +145,7 @@ def upgrade() -> None:
         sa.Column("delivery_date", sa.Date(), nullable=True),
         sa.Column("odometer_at_delivery", sa.Integer(), server_default="0"),
         sa.Column("estimated_daily_km", sa.Float(), server_default="20.0"),
-        sa.Column("ownership_stage", sa.Enum("delivery", "first_weeks", "routine", "service_due", "warranty_ending", "out_of_warranty", "replacement_window", name="ownershipstage", create_type=False), server_default="routine"),
+        sa.Column("ownership_stage", sa.Enum("delivery", "first_weeks", "routine", "service_due", "warranty_ending", "out_of_warranty", "replacement_window", name="ownershipstage"), server_default="routine"),
         sa.Column("warranty_expiry_date", sa.Date(), nullable=True),
         sa.Column("warranty_distance_km", sa.Integer(), nullable=True),
         sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now()),
@@ -187,8 +177,8 @@ def upgrade() -> None:
         sa.Column("vehicle_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("vehicles.id"), nullable=False),
         sa.Column("store_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("stores.id"), nullable=False),
         sa.Column("ro_number", sa.String(50), nullable=False),
-        sa.Column("status", sa.Enum("open", "in_progress", "waiting_parts", "ready", "closed", "cancelled", name="repairorderstatus", create_type=False), server_default="closed"),
-        sa.Column("service_type", sa.Enum("routine", "warranty", "repair", "recall", "inspection", name="servicetype", create_type=False), server_default="routine"),
+        sa.Column("status", sa.Enum("open", "in_progress", "waiting_parts", "ready", "closed", "cancelled", name="repairorderstatus"), server_default="closed"),
+        sa.Column("service_type", sa.Enum("routine", "warranty", "repair", "recall", "inspection", name="servicetype"), server_default="routine"),
         sa.Column("open_date", sa.Date(), nullable=True),
         sa.Column("close_date", sa.Date(), nullable=True),
         sa.Column("odometer_in", sa.Integer(), nullable=True),
@@ -220,7 +210,7 @@ def upgrade() -> None:
         sa.Column("vehicle_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("vehicles.id"), nullable=False),
         sa.Column("customer_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("customers.id"), nullable=False),
         sa.Column("slot_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("workshop_slots.id"), nullable=False),
-        sa.Column("status", sa.Enum("pending", "confirmed", "cancelled", "completed", "no_show", name="appointmentstatus", create_type=False), server_default="pending"),
+        sa.Column("status", sa.Enum("pending", "confirmed", "cancelled", "completed", "no_show", name="appointmentstatus"), server_default="pending"),
         sa.Column("confirmed_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("cancelled_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("service_notes", sa.Text(), nullable=True),
@@ -234,7 +224,7 @@ def upgrade() -> None:
         sa.Column("tenant_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("tenants.id"), nullable=False),
         sa.Column("customer_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("customers.id"), nullable=False),
         sa.Column("vehicle_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("vehicles.id"), nullable=True),
-        sa.Column("doc_type", sa.Enum("registration", "insurance", "puc", "warranty_card", "fastag", "other", name="doctype", create_type=False), nullable=False),
+        sa.Column("doc_type", sa.Enum("registration", "insurance", "puc", "warranty_card", "fastag", "other", name="doctype"), nullable=False),
         sa.Column("file_path", sa.Text(), nullable=True),
         sa.Column("original_filename", sa.String(255), nullable=True),
         sa.Column("expires_at", sa.Date(), nullable=True),
