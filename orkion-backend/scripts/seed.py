@@ -1,6 +1,6 @@
-"""
+﻿"""
 Minimal seed script for ORKION Phase 1 demo.
-Idempotent — safe to run multiple times.
+Idempotent â€” safe to run multiple times.
 """
 import asyncio
 import sys
@@ -128,8 +128,6 @@ async def seed():
                 {
                     "fuel_type": fuel,
                     "transmission": trans,
-                    "ex_showroom_price": price,
-                    "seating_capacity": 5,
                 },
             )
             vm_map[f"{make}:{model_name}:{year}"] = vm
@@ -247,7 +245,7 @@ async def seed():
             },
         )
 
-        # 10 more vehicles — VINs capped at 17 chars (VARCHAR(17) limit)
+        # 10 more vehicles â€” VINs capped at 17 chars (VARCHAR(17) limit)
         OTHER_VEHICLES = [
             ("TATA1234NEXON0001", vm_map["Tata:Nexon:2022"], "MH 01 EF 1111", "Daytona Grey"),
             ("HONDA1234CITY0002", vm_map["Honda:City:2022"], "MH 02 GH 2222", "Platinum White"),
@@ -398,7 +396,7 @@ async def seed():
                     ))
 
         await session.commit()
-        print("\n✅ Seed complete!")
+        print("\nâœ… Seed complete!")
         print(f"   Tenants: 2, Stores: 3, Staff: 18")
         print(f"   Owner A: arjun.sharma@demo.in / Demo@1234")
         print(f"   Owner B: priya.mehta@demo.in / Demo@1234")
@@ -408,3 +406,4 @@ async def seed():
 
 if __name__ == "__main__":
     asyncio.run(seed())
+
