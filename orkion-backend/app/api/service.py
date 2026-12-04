@@ -13,7 +13,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.deps import get_current_owner
 from app.db.session import get_session
 from app.models.owner import Customer, OwnerAccount
-from app.models.service import Appointment, AppointmentStatus, WorkshopSlot
+from app.models.service import Appointment, AppointmentStatus, RepairOrder, WorkshopSlot
+from app.models.store import Store
 from app.models.vehicle import Vehicle
 
 router = APIRouter(prefix="/api/v1/service", tags=["service"])
@@ -45,11 +46,30 @@ async def book_appointment(
     if not vehicle or vehicle.customer_id != customer.id:
         raise HTTPException(status_code=404, detail="Vehicle not found")
 
+    # A car is not tied to one store, so book at the store that last serviced it
+    # and fall back to the first store in the owner's dealer group.
+    store_id = (
+        await session.execute(
+            select(RepairOrder.store_id)
+            .where(RepairOrder.vehicle_id == vehicle.id)
+            .order_by(RepairOrder.open_date.desc().nullslast())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    if store_id is None:
+        store_id = (
+            await session.execute(
+                select(Store.id).where(Store.tenant_id == customer.tenant_id).limit(1)
+            )
+        ).scalar_one_or_none()
+    if store_id is None:
+        raise HTTPException(status_code=404, detail="No store available to book at")
+
     # Find or create a workshop slot for the preferred date
     slot_result = await session.execute(
         select(WorkshopSlot)
         .where(
-            WorkshopSlot.store_id == vehicle.store_id,
+            WorkshopSlot.store_id == store_id,
             WorkshopSlot.slot_date == body.preferred_date,
             WorkshopSlot.is_available == True,
         )
@@ -60,7 +80,7 @@ async def book_appointment(
     if not slot:
         # Create a synthetic slot for the requested date at 9am
         slot = WorkshopSlot(
-            store_id=vehicle.store_id,
+            store_id=store_id,
             slot_date=body.preferred_date,
             slot_time=time(9, 0),
             duration_minutes=60,
