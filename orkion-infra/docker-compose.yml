@@ -1,0 +1,68 @@
+version: "3.9"
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: orkion_postgres
+    environment:
+      POSTGRES_DB: orkion
+      POSTGRES_USER: orkion
+      POSTGRES_PASSWORD: orkion
+    volumes:
+      - orkion_pgdata:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U orkion -d orkion"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: orkion_redis
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  backend:
+    build:
+      context: ../orkion-backend
+      dockerfile: Dockerfile
+    container_name: orkion_backend
+    env_file:
+      - ../orkion-backend/.env.example
+    environment:
+      DATABASE_URL: postgresql+asyncpg://orkion:orkion@postgres:5432/orkion
+      REDIS_URL: redis://redis:6379
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./uploads:/app/uploads
+      - ../orkion-backend:/app
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ../orkion-frontend
+      dockerfile: Dockerfile
+    container_name: orkion_frontend
+    environment:
+      NEXT_PUBLIC_API_URL: http://localhost:8000
+    ports:
+      - "3000:3000"
+    depends_on:
+      - backend
+    restart: unless-stopped
+
+volumes:
+  orkion_pgdata:
