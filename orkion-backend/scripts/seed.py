@@ -59,41 +59,17 @@ async def seed():
         s1, _ = await get_or_create(
             session, Store,
             {"tenant_id": t1.id, "name": "Prestige Auto Delhi"},
-            {
-                "address": "12 Connaught Place, New Delhi 110001",
-                "phone": "+911123456789",
-                "email": "delhi@prestige.in",
-                "city": "New Delhi",
-                "state": "Delhi",
-                "pincode": "110001",
-                "gstin": "07AABCP1234F1Z5",
-            },
+            {"address": "12 Connaught Place, New Delhi 110001", "city": "New Delhi"},
         )
         s2, _ = await get_or_create(
             session, Store,
             {"tenant_id": t1.id, "name": "Prestige Auto Mumbai"},
-            {
-                "address": "45 Linking Road, Bandra, Mumbai 400050",
-                "phone": "+912223456789",
-                "email": "mumbai@prestige.in",
-                "city": "Mumbai",
-                "state": "Maharashtra",
-                "pincode": "400050",
-                "gstin": "27AABCP1234F1Z3",
-            },
+            {"address": "45 Linking Road, Bandra, Mumbai 400050", "city": "Mumbai"},
         )
         s3, _ = await get_or_create(
             session, Store,
             {"tenant_id": t2.id, "name": "Metro Motors Bangalore"},
-            {
-                "address": "78 MG Road, Bangalore 560001",
-                "phone": "+918023456789",
-                "email": "blr@metro.in",
-                "city": "Bangalore",
-                "state": "Karnataka",
-                "pincode": "560001",
-                "gstin": "29AABCM1234F1Z2",
-            },
+            {"address": "78 MG Road, Bangalore 560001", "city": "Bangalore"},
         )
 
         print("Seeding staff users...")
