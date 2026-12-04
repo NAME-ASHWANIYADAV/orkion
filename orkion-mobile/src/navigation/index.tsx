@@ -30,6 +30,8 @@ import VehicleProfileScreen from "@/screens/owner/VehicleProfileScreen";
 // Staff
 import StaffDashboardScreen from "@/screens/staff/StaffDashboardScreen";
 import Owner360Screen from "@/screens/staff/Owner360Screen";
+import StaffCasesScreen from "@/screens/staff/StaffCasesScreen";
+import StaffInsightsScreen from "@/screens/staff/StaffInsightsScreen";
 
 const Stack = createNativeStackNavigator();
 const Tab = createBottomTabNavigator();
@@ -82,6 +84,16 @@ function StaffTabs() {
         name="Customers"
         component={StaffDashboardScreen}
         options={{ tabBarIcon: ({ focused, color, size }) => <Ionicons name={focused ? "people" : "people-outline"} size={size} color={color} /> }}
+      />
+      <Tab.Screen
+        name="Cases"
+        component={StaffCasesScreen}
+        options={{ tabBarIcon: ({ focused, color, size }) => <Ionicons name={focused ? "alert-circle" : "alert-circle-outline"} size={size} color={color} /> }}
+      />
+      <Tab.Screen
+        name="Dashboard"
+        component={StaffInsightsScreen}
+        options={{ tabBarIcon: ({ focused, color, size }) => <Ionicons name={focused ? "stats-chart" : "stats-chart-outline"} size={size} color={color} /> }}
       />
     </Tab.Navigator>
   );

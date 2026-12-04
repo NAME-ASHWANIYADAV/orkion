@@ -366,11 +366,32 @@ export interface CustomerVehicle {
   ownership_stage: string | null;
 }
 
+export interface OutboxItem {
+  id: string;
+  customer_id: string;
+  channel: string;
+  content: string;
+  status: string;
+  created_at: string;
+}
+
 export const staff = {
   listCustomers: (skip = 0, limit = 50) =>
     request<Customer[]>(`/api/v1/staff/customers/?skip=${skip}&limit=${limit}`, "staff"),
   getCustomer: (id: string) =>
     request<Customer & { vehicles: CustomerVehicle[] }>(`/api/v1/staff/customers/${id}`, "staff"),
+  listCases: () => request<CaseItem[]>("/api/v1/cases/staff", "staff"),
+  updateCase: (caseId: string, status: string, notes?: string) =>
+    request<CaseItem>(`/api/v1/cases/staff/${caseId}`, "staff", {
+      method: "PATCH",
+      body: JSON.stringify({ status, notes }),
+    }),
+  outbox: (status = "queued") =>
+    request<OutboxItem[]>(`/api/v1/ai/outbox?status=${status}`, "staff"),
+  markSent: (outboxId: string) =>
+    request<{ id: string; status: string }>(`/api/v1/ai/outbox/${outboxId}/mark-sent`, "staff", {
+      method: "POST",
+    }),
 };
 
 export interface KPIs {
