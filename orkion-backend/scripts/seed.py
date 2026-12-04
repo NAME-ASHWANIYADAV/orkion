@@ -58,83 +58,107 @@ async def seed():
         print("Seeding stores...")
         s1, _ = await get_or_create(
             session, Store,
-            {"name": "Prestige Delhi", "tenant_id": t1.id},
-            {"address": "12 Connaught Place, New Delhi", "city": "Delhi"},
+            {"tenant_id": t1.id, "name": "Prestige Auto Delhi"},
+            {
+                "address": "12 Connaught Place, New Delhi 110001",
+                "phone": "+911123456789",
+                "email": "delhi@prestige.in",
+                "city": "New Delhi",
+                "state": "Delhi",
+                "pincode": "110001",
+                "gstin": "07AABCP1234F1Z5",
+            },
         )
         s2, _ = await get_or_create(
             session, Store,
-            {"name": "Prestige Mumbai", "tenant_id": t1.id},
-            {"address": "88 Bandra Kurla Complex, Mumbai", "city": "Mumbai"},
+            {"tenant_id": t1.id, "name": "Prestige Auto Mumbai"},
+            {
+                "address": "45 Linking Road, Bandra, Mumbai 400050",
+                "phone": "+912223456789",
+                "email": "mumbai@prestige.in",
+                "city": "Mumbai",
+                "state": "Maharashtra",
+                "pincode": "400050",
+                "gstin": "27AABCP1234F1Z3",
+            },
         )
         s3, _ = await get_or_create(
             session, Store,
-            {"name": "Metro Bangalore", "tenant_id": t2.id},
-            {"address": "45 MG Road, Bangalore", "city": "Bangalore"},
+            {"tenant_id": t2.id, "name": "Metro Motors Bangalore"},
+            {
+                "address": "78 MG Road, Bangalore 560001",
+                "phone": "+918023456789",
+                "email": "blr@metro.in",
+                "city": "Bangalore",
+                "state": "Karnataka",
+                "pincode": "560001",
+                "gstin": "29AABCM1234F1Z2",
+            },
         )
 
-        print("Seeding staff...")
+        print("Seeding staff users...")
         STAFF = [
-            # Prestige Delhi
             ("Rahul Sharma", "rahul.sharma@prestige.in", StaffRole.dealer_admin, t1.id, s1.id),
-            ("Anjali Singh", "anjali.singh@prestige.in", StaffRole.service_manager, t1.id, s1.id),
-            ("Vikram Patel", "vikram.patel@prestige.in", StaffRole.service_advisor, t1.id, s1.id),
-            ("Pooja Nair", "pooja.nair@prestige.in", StaffRole.service_advisor, t1.id, s1.id),
-            ("Ravi Kumar", "ravi.kumar@prestige.in", StaffRole.salesperson, t1.id, s1.id),
-            ("Sneha Gupta", "sneha.gupta@prestige.in", StaffRole.salesperson, t1.id, s1.id),
-            ("Amit Joshi", "amit.joshi@prestige.in", StaffRole.bdc_agent, t1.id, s1.id),
-            # Prestige Mumbai
+            ("Ravi Kumar", "ravi.kumar@prestige.in", StaffRole.sales_advisor, t1.id, s1.id),
+            ("Anjali Singh", "anjali.singh@prestige.in", StaffRole.service_advisor, t1.id, s1.id),
             ("Priya Desai", "priya.desai@prestige.in", StaffRole.dealer_admin, t1.id, s2.id),
-            ("Suresh Iyer", "suresh.iyer@prestige.in", StaffRole.service_manager, t1.id, s2.id),
+            ("Suresh Nair", "suresh.nair@prestige.in", StaffRole.sales_advisor, t1.id, s2.id),
             ("Meena Pillai", "meena.pillai@prestige.in", StaffRole.service_advisor, t1.id, s2.id),
-            ("Karan Mehta", "karan.mehta@prestige.in", StaffRole.salesperson, t1.id, s2.id),
-            ("Divya Rao", "divya.rao@prestige.in", StaffRole.bdc_agent, t1.id, s2.id),
-            # Metro Bangalore
             ("Girish Nair", "girish.nair@metro.in", StaffRole.dealer_admin, t2.id, s3.id),
-            ("Lakshmi Reddy", "lakshmi.reddy@metro.in", StaffRole.service_manager, t2.id, s3.id),
-            ("Chetan Verma", "chetan.verma@metro.in", StaffRole.service_advisor, t2.id, s3.id),
-            ("Nisha Kulkarni", "nisha.kulkarni@metro.in", StaffRole.salesperson, t2.id, s3.id),
-            ("Arun Saxena", "arun.saxena@metro.in", StaffRole.bdc_agent, t2.id, s3.id),
-            ("Deepak Tiwari", "deepak.tiwari@metro.in", StaffRole.service_advisor, t2.id, s3.id),
+            ("Pooja Rao", "pooja.rao@metro.in", StaffRole.sales_advisor, t2.id, s3.id),
+            ("Arun Kumar", "arun.kumar@metro.in", StaffRole.service_advisor, t2.id, s3.id),
+            ("Deepa Krishnan", "deepa.krishnan@prestige.in", StaffRole.service_advisor, t1.id, s1.id),
+            ("Vinod Sharma", "vinod.sharma@prestige.in", StaffRole.sales_advisor, t1.id, s1.id),
+            ("Kavita Joshi", "kavita.joshi@prestige.in", StaffRole.service_advisor, t1.id, s2.id),
+            ("Ramesh Gupta", "ramesh.gupta@metro.in", StaffRole.service_advisor, t2.id, s3.id),
+            ("Sunita Patel", "sunita.patel@metro.in", StaffRole.sales_advisor, t2.id, s3.id),
+            ("Ashok Verma", "ashok.verma@prestige.in", StaffRole.sales_advisor, t1.id, s1.id),
+            ("Nita Shah", "nita.shah@prestige.in", StaffRole.service_advisor, t1.id, s1.id),
+            ("Prakash Rao", "prakash.rao@metro.in", StaffRole.dealer_admin, t2.id, s3.id),
+            ("Lalitha Devi", "lalitha.devi@metro.in", StaffRole.service_advisor, t2.id, s3.id),
         ]
         staff_map = {}
-        for name, email, role, tid, sid in STAFF:
-            su, _ = await get_or_create(
+        for full_name, email, role, tenant_id, store_id in STAFF:
+            staff, _ = await get_or_create(
                 session, StaffUser,
                 {"email": email},
                 {
-                    "full_name": name,
-                    "role": role,
-                    "tenant_id": tid,
-                    "store_id": sid,
                     "hashed_password": hash_password("Orkion@123"),
+                    "full_name": full_name,
+                    "role": role,
+                    "tenant_id": tenant_id,
+                    "store_id": store_id,
+                    "is_active": True,
                 },
             )
-            staff_map[email] = su
+            staff_map[email] = staff
 
         print("Seeding vehicle models...")
         MODELS = [
-            ("Hyundai", "Creta", "SX(O)", 2023, FuelType.petrol, Transmission.automatic),
-            ("Maruti Suzuki", "Swift", "ZXi+", 2023, FuelType.petrol, Transmission.manual),
-            ("Tata", "Nexon", "XZ+ Dark", 2022, FuelType.diesel, Transmission.manual),
-            ("Honda", "City", "ZX CVT", 2022, FuelType.petrol, Transmission.automatic),
-            ("Hyundai", "i20", "Asta(O)", 2021, FuelType.petrol, Transmission.automatic),
-            ("Maruti Suzuki", "Baleno", "Alpha", 2023, FuelType.petrol, Transmission.automatic),
-            ("Kia", "Seltos", "GTX+ DCT", 2023, FuelType.petrol, Transmission.automatic),
-            ("Tata", "Altroz", "XZ+", 2022, FuelType.petrol, Transmission.manual),
+            ("Hyundai", "Creta", "2023", FuelType.petrol, Transmission.automatic, 1150000),
+            ("Maruti Suzuki", "Swift", "2023", FuelType.petrol, Transmission.manual, 650000),
+            ("Tata", "Nexon", "2022", FuelType.petrol, Transmission.manual, 820000),
+            ("Honda", "City", "2022", FuelType.petrol, Transmission.automatic, 1200000),
+            ("Hyundai", "i20", "2021", FuelType.petrol, Transmission.manual, 720000),
+            ("Maruti Suzuki", "Baleno", "2023", FuelType.petrol, Transmission.automatic, 780000),
+            ("Kia", "Seltos", "2023", FuelType.petrol, Transmission.automatic, 1050000),
+            ("Tata", "Altroz", "2022", FuelType.petrol, Transmission.manual, 680000),
         ]
         vm_map = {}
-        for make, model, variant, year, fuel, trans in MODELS:
-            key = f"{make}:{model}:{year}"
+        for make, model_name, year, fuel, trans, price in MODELS:
             vm, _ = await get_or_create(
                 session, VehicleModel,
-                {"make": make, "model": model, "year": year},
-                {"variant": variant, "fuel_type": fuel, "transmission": trans},
+                {"make": make, "model": model_name, "year": int(year)},
+                {
+                    "fuel_type": fuel,
+                    "transmission": trans,
+                    "ex_showroom_price": price,
+                    "seating_capacity": 5,
+                },
             )
-            vm_map[key] = vm
+            vm_map[f"{make}:{model_name}:{year}"] = vm
 
-        print("Seeding owners...")
-
-        # Owner A — Arjun Sharma (highway, 80 km/day)
+        print("Seeding owner accounts...")
         oa_a, _ = await get_or_create(
             session, OwnerAccount,
             {"email": "arjun.sharma@demo.in"},
@@ -149,13 +173,12 @@ async def seed():
             {"owner_account_id": oa_a.id, "tenant_id": t1.id},
             {
                 "preferred_channel": PreferredChannel.whatsapp,
-                "preferred_language": "en",
+                "preferred_language": "hi",
                 "marketing_consent": True,
                 "service_consent": True,
             },
         )
 
-        # Owner B — Priya Mehta (city, 12 km/day)
         oa_b, _ = await get_or_create(
             session, OwnerAccount,
             {"email": "priya.mehta@demo.in"},
@@ -248,14 +271,14 @@ async def seed():
             },
         )
 
-        # 10 more vehicles for other customers
+        # 10 more vehicles — VINs capped at 17 chars (VARCHAR(17) limit)
         OTHER_VEHICLES = [
-            ("TATA12345NEXON0001", vm_map["Tata:Nexon:2022"], "MH 01 EF 1111", "Daytona Grey"),
-            ("HONDA12345CITY0002", vm_map["Honda:City:2022"], "MH 02 GH 2222", "Platinum White"),
-            ("HYU12345I200000003", vm_map["Hyundai:i20:2021"], "DL 03 IJ 3333", "Polar White"),
+            ("TATA1234NEXON0001", vm_map["Tata:Nexon:2022"], "MH 01 EF 1111", "Daytona Grey"),
+            ("HONDA1234CITY0002", vm_map["Honda:City:2022"], "MH 02 GH 2222", "Platinum White"),
+            ("HYU12345I2000003", vm_map["Hyundai:i20:2021"], "DL 03 IJ 3333", "Polar White"),
             ("MARUTIBALENO00004", vm_map["Maruti Suzuki:Baleno:2023"], "DL 04 KL 4444", "Grandeur Grey"),
-            ("KIA12345SELTOS0005", vm_map["Kia:Seltos:2023"], "MH 05 MN 5555", "Gravity Grey"),
-            ("TATA12345ALTROZ006", vm_map["Tata:Altroz:2022"], "MH 06 OP 6666", "Avenue White"),
+            ("KIA1234SELTOS0005", vm_map["Kia:Seltos:2023"], "MH 05 MN 5555", "Gravity Grey"),
+            ("TATA1234ALTROZ006", vm_map["Tata:Altroz:2022"], "MH 06 OP 6666", "Avenue White"),
             ("MARUTISWIFT000007", vm_map["Maruti Suzuki:Swift:2023"], "DL 07 QR 7777", "Magma Grey"),
             ("HYUNDAICRETA00008", vm_map["Hyundai:Creta:2023"], "DL 08 ST 8888", "Typhoon Silver"),
             ("HONDACITY0000009", vm_map["Honda:City:2022"], "MH 09 UV 9999", "Golden Brown"),
@@ -287,36 +310,39 @@ async def seed():
 
         print("Seeding deals...")
         salesperson = staff_map["ravi.kumar@prestige.in"]
-        await get_or_create(
+
+        deal_a, _ = await get_or_create(
             session, Deal,
             {"vehicle_id": v_a.id},
             {
                 "tenant_id": t1.id,
                 "customer_id": cust_a.id,
+                "store_id": s1.id,
                 "salesperson_id": salesperson.id,
-                "sale_date": delivery_a - timedelta(days=7),
-                "sale_price": 1650000,
-                "loan_amount": 1200000,
-                "loan_outstanding": 950000,
+                "sale_price": 1150000,
+                "discount": 25000,
+                "finance_type": "loan",
+                "emi_amount": 22000,
+                "loan_tenure_months": 60,
             },
         )
-        await get_or_create(
+        deal_b, _ = await get_or_create(
             session, Deal,
             {"vehicle_id": v_b.id},
             {
                 "tenant_id": t1.id,
                 "customer_id": cust_b.id,
+                "store_id": s1.id,
                 "salesperson_id": salesperson.id,
-                "sale_date": delivery_b - timedelta(days=7),
-                "sale_price": 870000,
-                "loan_amount": 600000,
-                "loan_outstanding": 420000,
+                "sale_price": 650000,
+                "discount": 10000,
+                "finance_type": "cash",
             },
         )
 
         print("Seeding repair orders...")
 
-        async def seed_ros(vehicle, store, tenant_id, delivery, count=5):
+        async def seed_ros(vehicle, store, tenant_id, delivery, count=4):
             for i in range(count):
                 months_ago = (count - i) * 3
                 svc_date = delivery + timedelta(days=months_ago * 30)
@@ -367,20 +393,17 @@ async def seed():
                     "tenant_id": tenant_id,
                     "customer_id": customer.id,
                     "original_filename": "Insurance_Policy.pdf",
-                    "expires_at": TODAY + timedelta(days=180),
+                    "expires_at": TODAY + timedelta(days=365),
                 },
             )
 
         print("Seeding workshop slots...")
-        slot_times = [
-            time(9, 0), time(10, 0), time(11, 0), time(12, 0),
-            time(14, 0), time(15, 0), time(16, 0), time(17, 0),
-        ]
         for day_offset in range(30):
             slot_date = TODAY + timedelta(days=day_offset + 1)
             if slot_date.weekday() == 6:  # skip Sunday
                 continue
-            for slot_time_val in slot_times:
+            for hour in [9, 10, 11, 14, 15, 16]:
+                slot_time_val = time(hour, 0)
                 existing = await session.execute(
                     select(WorkshopSlot).where(
                         WorkshopSlot.store_id == s1.id,
@@ -391,6 +414,7 @@ async def seed():
                 if not existing.scalar_one_or_none():
                     session.add(WorkshopSlot(
                         store_id=s1.id,
+                        tenant_id=t1.id,
                         slot_date=slot_date,
                         slot_time=slot_time_val,
                         duration_minutes=60,
