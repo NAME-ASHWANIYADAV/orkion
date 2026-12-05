@@ -519,6 +519,96 @@ async def upgrade_demo_data(
     except Exception as exc:
         report["warranty_caps"] = f"failed: {exc}"
 
+    # ── owners who have actually stopped coming (F15) ─────────────────────────
+    # Every seeded owner had been in within the year, so churn risk was 0.00
+    # for all thirteen and the at-risk figure opened to an empty list — the one
+    # number a loyalty product is judged on had nobody behind it.
+    #
+    # Rather than write a score in, two owners well away from the demo pair are
+    # given the history of someone who drifted off: their visits are moved back
+    # so the last one really was a year and a half, and two and a half years,
+    # ago. Arjun and Priya are left alone, because the warranty and home-layout
+    # contrasts are built on them.
+    try:
+        lapsed: list[dict] = []
+        for email, months in (("sanjay.mishra@demo.in", 20), ("vikas.chandra@demo.in", 31)):
+            row = (
+                await db.execute(
+                    select(Customer, OwnerAccount)
+                    .join(OwnerAccount, Customer.owner_account_id == OwnerAccount.id)
+                    .where(
+                        Customer.tenant_id == tenant_id,
+                        OwnerAccount.email == email,
+                    )
+                )
+            ).first()
+            if row is None:
+                continue
+            customer, owner = row
+            vehicle_ids = list(
+                (
+                    await db.execute(
+                        select(Vehicle.id).where(Vehicle.customer_id == customer.id)
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            if not vehicle_ids:
+                continue
+            orders = list(
+                (
+                    await db.execute(
+                        select(RepairOrder)
+                        .where(RepairOrder.vehicle_id.in_(vehicle_ids))
+                        .order_by(RepairOrder.close_date.desc().nullslast())
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            closed = [o for o in orders if o.close_date]
+            if not closed:
+                continue
+            target = today - timedelta(days=int(months * 30))
+            if closed[0].close_date <= target:
+                # Already lapsed from an earlier run; nothing to move.
+                lapsed.append({"owner": owner.full_name, "months": months, "moved": 0})
+                continue
+            # Shift the whole history by one offset, so the gaps between their
+            # visits stay as they were and only the end of the history moves.
+            shift = closed[0].close_date - target
+            moved = 0
+            for order in orders:
+                if order.close_date:
+                    order.close_date = order.close_date - shift
+                if order.open_date:
+                    order.open_date = order.open_date - shift
+                moved += 1
+            lapsed.append({"owner": owner.full_name, "months": months, "moved": moved})
+        await db.flush()
+
+        # The twin is what the at-risk list reads, so it is recomputed here
+        # rather than waiting for the owner to open the app.
+        from app.services.owner_twin import refresh_twin
+
+        for email in ("sanjay.mishra@demo.in", "vikas.chandra@demo.in"):
+            row = (
+                await db.execute(
+                    select(Customer.id)
+                    .join(OwnerAccount, Customer.owner_account_id == OwnerAccount.id)
+                    .where(
+                        Customer.tenant_id == tenant_id,
+                        OwnerAccount.email == email,
+                    )
+                )
+            ).first()
+            if row is not None:
+                await refresh_twin(db, row[0])
+        report["lapsed_owners"] = lapsed
+    except Exception as exc:
+        report["lapsed_owners"] = f"failed: {exc}"
+
     await db.commit()
     report["status"] = "ok"
     report["effective_date"] = today.isoformat()

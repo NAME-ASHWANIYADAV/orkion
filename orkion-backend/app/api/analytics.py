@@ -314,6 +314,9 @@ async def get_churn_list(
             "has_open_complaint": twin.has_open_complaint,
             "in_workshop": twin.in_workshop,
             "holdout_group": bool(twin.holdout_group),
+            # Written where the score is worked out, so a figure and its
+            # explanation can never drift apart.
+            "reasons": list((twin.extended_json or {}).get("churn_reasons") or []),
         }
         for twin, customer, full_name in rows
     ]

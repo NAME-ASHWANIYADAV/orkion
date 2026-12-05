@@ -147,17 +147,63 @@ async def refresh_twin(session: AsyncSession, customer_id: uuid.UUID) -> OwnerTw
         due=due,
     )
 
-    # Churn risk (simple heuristic)
+    # ── Churn risk ───────────────────────────────────────────────────────────
+    # The old version added 0.4 for an 18-month gap and 0.3 for an open
+    # complaint, and the at-risk list asks for more than 0.5. Only a lapsed
+    # owner who had ALSO complained could ever clear that bar, so the owner
+    # this product exists to catch — the one who quietly stopped coming and
+    # said nothing — scored 0.4 and never appeared on any list.
+    #
+    # The signals below are all measured already: the service history, the
+    # owner's own due window, an open complaint, and whether messages sent to
+    # them are ever answered. Each carries its reason in the same words the
+    # staff screen shows, so the score and its explanation cannot drift apart.
     risk = 0.0
+    reasons: list[str] = []
+
     if twin.last_service_date:
         months_since_service = (today - twin.last_service_date).days / 30
-        if months_since_service > 18:
-            risk += 0.4
+        gap = int(months_since_service)
+        if months_since_service > 24:
+            risk += 0.45
+            reasons.append(f"No service for {gap} months")
+        elif months_since_service > 18:
+            risk += 0.35
+            reasons.append(f"No service for {gap} months")
         elif months_since_service > 12:
-            risk += 0.2
+            risk += 0.20
+            reasons.append(f"Last service was {gap} months ago")
+        elif months_since_service > 9:
+            risk += 0.10
+            reasons.append(f"Last service was {gap} months ago")
+    elif vehicle.delivery_date and (today - vehicle.delivery_date).days > 365:
+        # Never been back since the car was handed over.
+        risk += 0.30
+        reasons.append("Has never returned since delivery")
+
+    # Past the window this owner's own driving puts them in, not a calendar guess.
+    if twin.service_trigger == "overdue":
+        risk += 0.20
+        reasons.append("Past their service due date")
+
     if twin.has_open_complaint:
-        risk += 0.3
+        risk += 0.25
+        reasons.append("An open complaint")
+
+    # Messages go out and nothing comes back. The column defaults to 1.0, so
+    # this only ever fires where there is real evidence of silence.
+    rate = twin.response_rate if twin.response_rate is not None else 1.0
+    if rate < 0.15:
+        risk += 0.20
+        reasons.append("Answers almost nothing we send")
+    elif rate < 0.35:
+        risk += 0.10
+        reasons.append(f"Answers about {round(rate * 100)}% of messages")
+
     twin.churn_risk_score = min(risk, 1.0)
+    extended = dict(twin.extended_json or {})
+    extended["churn_reasons"] = reasons
+    twin.extended_json = extended
 
     # CLV estimate (placeholder formula)
     base_clv = 50000.0

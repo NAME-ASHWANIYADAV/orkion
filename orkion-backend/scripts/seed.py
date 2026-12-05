@@ -263,9 +263,23 @@ async def seed():
             ("TATA12345NEXON010", vm_map["Tata:Nexon:2022"], "MH 10 WX 1010", "Flame Red"),
         ]
 
+        # Two of the background owners drifted off. The at-risk figure is the
+        # one number a loyalty product is judged on, and with every seeded owner
+        # having been in within the year it opened to an empty list. These two
+        # carry the history of somebody who stopped coming — an older car, and a
+        # last visit well over a year back. Arjun and Priya are left alone,
+        # because the warranty and home-layout contrasts are built on them.
+        #
+        # seed_ros puts an owner's newest visit nine months after delivery, so
+        # the delivery date is set that much further back again.
+        LAPSED_MONTHS = {6: 20, 8: 31}  # index in OTHER_OWNERS -> months since
+
         vehicles_other = []
         for i, (vin, vm, reg, color) in enumerate(OTHER_VEHICLES):
-            delivery = TODAY - timedelta(days=200 + i * 30)
+            if i in LAPSED_MONTHS:
+                delivery = TODAY - timedelta(days=LAPSED_MONTHS[i] * 30 + 270)
+            else:
+                delivery = TODAY - timedelta(days=200 + i * 30)
             v, _ = await get_or_create(
                 session, Vehicle,
                 {"vin": vin},
@@ -339,8 +353,9 @@ async def seed():
         await seed_ros(v_a, s1, t1.id, delivery_a)
         await seed_ros(v_b, s1, t1.id, delivery_b)
         for i, v in enumerate(vehicles_other):
-            delivery_v = TODAY - timedelta(days=200 + i * 30)
-            await seed_ros(v, s1, t1.id, delivery_v, count=3)
+            # The car's own delivery date, so a lapsed owner's visits really do
+            # stop where their history says they stop.
+            await seed_ros(v, s1, t1.id, v.delivery_date, count=3)
 
         print("Seeding documents...")
         for vehicle, customer, tenant_id in [
