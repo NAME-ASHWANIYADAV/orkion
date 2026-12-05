@@ -51,9 +51,43 @@ async def owner_wear_forecast(
 @router.get("/weather-tips")
 async def weather_tips(
     owner_account=Depends(get_current_owner),
+    session: AsyncSession = Depends(get_session),
 ) -> dict:
-    recs = get_weather_recommendations(city="Delhi")
-    return {"recommendations": recs}
+    """Season and forecast tips for this owner's own car and city.
+
+    The audit found generic cold-climate advice hard-coded to Delhi here. A tip
+    is only worth sending when the weather and the car agree, so this returns
+    `care_rules`: the same part-linked checks `/care/season` shows, in the
+    owner's real city, with the part each one is about. One answer, one place.
+    """
+    from app.api.care import _context
+    from app.services.part_health import build_part_health
+    from app.services.service_due import odometer_estimate
+    from app.services.weather import care_rules
+
+    ctx = await _context(owner_account, session)
+    odo = await odometer_estimate(
+        session, vehicle=ctx.vehicle, twin=ctx.twin, today=ctx.today
+    )
+    cards = await build_part_health(
+        session, vehicle=ctx.vehicle, twin=ctx.twin, odometer_km=odo, today=ctx.today
+    )
+    tips = await care_rules(
+        session,
+        vehicle=ctx.vehicle,
+        twin=ctx.twin,
+        part_health=cards,
+        city=ctx.customer.city,
+        today=ctx.today,
+    )
+    return {
+        "city": ctx.customer.city,
+        "as_of": ctx.today.isoformat(),
+        "count": len(tips),
+        "tips": tips,
+        # The old key, so nothing that already reads it breaks.
+        "recommendations": tips,
+    }
 
 
 @router.get("/staff/wear-forecast/{customer_id}")

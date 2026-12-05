@@ -77,6 +77,10 @@ async def seed():
             ("Rahul Sharma", "rahul.sharma@prestige.in", StaffRole.dealer_admin, t1.id, s1.id),
             ("Ravi Kumar", "ravi.kumar@prestige.in", StaffRole.salesperson, t1.id, s1.id),
             ("Anjali Singh", "anjali.singh@prestige.in", StaffRole.service_advisor, t1.id, s1.id),
+            # The spec names five roles. These two were missing, so nobody
+            # could sign in and land on the call queue or the cases board.
+            ("Sameer Khan", "sameer.khan@prestige.in", StaffRole.bdc_agent, t1.id, s1.id),
+            ("Kiran Rao", "kiran.rao@prestige.in", StaffRole.service_manager, t1.id, s1.id),
             ("Priya Desai", "priya.desai@prestige.in", StaffRole.dealer_admin, t1.id, s2.id),
             ("Suresh Nair", "suresh.nair@prestige.in", StaffRole.salesperson, t1.id, s2.id),
             ("Meena Pillai", "meena.pillai@prestige.in", StaffRole.service_advisor, t1.id, s2.id),

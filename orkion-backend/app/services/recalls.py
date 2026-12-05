@@ -238,21 +238,32 @@ def _date_key(iso: str | None) -> float:
 
 
 async def start_booking(
-    db: AsyncSession, *, vehicle_recall_id: uuid.UUID, appointment_id: uuid.UUID | None = None
+    db: AsyncSession,
+    *,
+    vehicle_recall_id: uuid.UUID,
+    appointment_id: uuid.UUID | None = None,
+    allowed_vehicle_ids: set[uuid.UUID] | None = None,
 ) -> dict | None:
     """Mark a campaign as being booked and hand back what needs booking.
 
     The app sends the owner straight into the service flow with the remedy and
     the labour hours already filled in, so nobody has to describe their own
     recall to an advisor.
+
+    `allowed_vehicle_ids` is the caller's own cars. It narrows the lookup, so a
+    recall id belonging to somebody else is not found at all and nothing is
+    written before the caller is turned away.
     """
-    row = (
-        await db.execute(
-            select(VehicleRecall, Recall)
-            .join(Recall, VehicleRecall.recall_id == Recall.id)
-            .where(VehicleRecall.id == vehicle_recall_id)
-        )
-    ).first()
+    query = (
+        select(VehicleRecall, Recall)
+        .join(Recall, VehicleRecall.recall_id == Recall.id)
+        .where(VehicleRecall.id == vehicle_recall_id)
+    )
+    if allowed_vehicle_ids is not None:
+        if not allowed_vehicle_ids:
+            return None
+        query = query.where(VehicleRecall.vehicle_id.in_(allowed_vehicle_ids))
+    row = (await db.execute(query)).first()
     if row is None:
         return None
     link, recall = row

@@ -396,14 +396,15 @@ async def _tradein_figures(
     }
 
 
-@router.get("/tradein")
-async def get_tradein(
-    owner: Annotated[OwnerAccount, Depends(get_current_owner)],
-    db: Annotated[AsyncSession, Depends(get_session)],
+async def tradein_view(
+    db: AsyncSession, *, customer: Customer, vehicle: Vehicle, twin, today: date
 ) -> dict:
-    """The upgrade window: a range, the payoff, the equity, and any hold."""
-    customer, vehicle, twin = await _owner_context(owner, db)
-    today = await clock_today(db, customer.tenant_id)
+    """The one trade-in answer, for every screen that shows one.
+
+    The audit's second root cause was each screen computing its own dates and
+    figures. Home, the journey card and this endpoint all call this, so the
+    value range, the equity and the hold are the same wherever an owner looks.
+    """
     odo = await _odometer(db, vehicle, twin, today)
 
     figures = await _tradein_figures(db, vehicle, odo, today)
@@ -428,7 +429,6 @@ async def get_tradein(
     if proposal_open:
         rule_ids = rule_ids + ["tradein.lead_open"]
 
-    await db.commit()
     return {
         **figures,
         "open": (not held) and figures["equity"] > 0,
@@ -444,6 +444,19 @@ async def get_tradein(
             "at the store."
         ),
     }
+
+
+@router.get("/tradein")
+async def get_tradein(
+    owner: Annotated[OwnerAccount, Depends(get_current_owner)],
+    db: Annotated[AsyncSession, Depends(get_session)],
+) -> dict:
+    """The upgrade window: a range, the payoff, the equity, and any hold."""
+    customer, vehicle, twin = await _owner_context(owner, db)
+    today = await clock_today(db, customer.tenant_id)
+    view = await tradein_view(db, customer=customer, vehicle=vehicle, twin=twin, today=today)
+    await db.commit()
+    return view
 
 
 @router.post("/tradein/interest")

@@ -403,19 +403,15 @@ async def journey_tradein(
     """The trade-in window: a value range, the loan payoff and the equity
     between them. A range, never a promise — and held while a complaint is
     open, which a hand-off does not count as."""
+    # One answer, from `app.api.offers.tradein_view`. This card used to compute
+    # its own valuation and its own hold, so it could disagree with the offers
+    # screen about whether the window was even open. Now it cannot.
+    from app.api.offers import tradein_view
+
     ctx = await _context(owner, db)
-    customer, vehicle, twin, today = ctx.customer, ctx.vehicle, ctx.twin, ctx.today
-
-    due = await service_due(db, vehicle=vehicle, twin=twin, today=today)
-    valuation, deal = await _valuation_and_deal(db, vehicle.id)
-    result = compute_tradein(vehicle, valuation, deal, odometer_km=due["odometer_km"], today=today)
-
-    complaint = await open_complaint(db, customer.id)
-    if complaint is not None:
-        result["open"] = False
-        result["hold_reason"] = "A complaint is open — trade-in talk waits until it is resolved."
-        result["rule_ids"] = ["case.complaint_open"]
-    return result
+    return await tradein_view(
+        db, customer=ctx.customer, vehicle=ctx.vehicle, twin=ctx.twin, today=ctx.today
+    )
 
 
 # ── part health (F13) ─────────────────────────────────────────────────────────

@@ -33,6 +33,8 @@ from app.models.vehicle import Vehicle
 from app.services.clock import now, today
 from app.services.kpi import (
     DELIVERED_STATUSES,
+    month_bounds,
+    service_times,
     assign_holdout,
     engagement_for_tenant,
     headline,
@@ -334,4 +336,24 @@ async def get_service_summary(
         )
         status_counts[status.value] = count or 0
 
-    return {"repair_orders_by_status": status_counts}
+    # The spec's two service figures: how long a complaint takes to close, and
+    # how long a hand-off waits for a person. They come from the same function
+    # the monthly report uses, so the board and the report never disagree.
+    ids = list(
+        (
+            await session.execute(
+                select(Customer.id).where(Customer.tenant_id == staff.tenant_id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    period = period_of(await today(session, staff.tenant_id))
+    start, end = month_bounds(period)
+    times = await service_times(session, ids=ids, start=start, end=end)
+
+    return {
+        "period_month": period,
+        "repair_orders_by_status": status_counts,
+        **times,
+    }

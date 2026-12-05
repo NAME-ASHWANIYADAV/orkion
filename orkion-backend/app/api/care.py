@@ -147,12 +147,13 @@ async def care_recall_book(
     never has to describe their own recall to an advisor.
     """
     ctx = await _context(owner, db)
-    result = await start_booking(db, vehicle_recall_id=vehicle_recall_id)
-    if result is None:
-        raise HTTPException(status_code=404, detail="Recall not found")
-
+    # The owner's cars go in before anything is written, so a recall id that
+    # belongs to somebody else is simply not found.
     owned = await _owner_vehicle_ids(db, ctx.customer.id)
-    if uuid.UUID(result["vehicle_id"]) not in owned:
+    result = await start_booking(
+        db, vehicle_recall_id=vehicle_recall_id, allowed_vehicle_ids=owned
+    )
+    if result is None:
         raise HTTPException(status_code=404, detail="Recall not found")
 
     result["next"] = "booking"

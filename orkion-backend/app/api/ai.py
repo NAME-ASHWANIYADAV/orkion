@@ -609,6 +609,7 @@ async def owner_chat(
             "why": explain(["case.handoff_open", "chat.held_by_advisor"]),
             "handed_off": False,
             "handoff": None,
+            "quick_replies": [],
             "created_at": when.isoformat(),
         }
 
@@ -709,8 +710,26 @@ async def owner_chat(
         "why": explain(rule_ids),
         "handed_off": hand_off,
         "handoff": handoff,
+        "quick_replies": _quick_replies(classification["intent"], hand_off),
         "created_at": when.isoformat(),
     }
+
+
+def _quick_replies(intent: str, handed_off: bool) -> list[str]:
+    """The four chips the spec names, minus the one that makes no sense here.
+
+    "Talk to a person" is dropped once a person already has the thread, and
+    "Book" leads the list whenever the answer was about service, because that is
+    the tap the reply is steering towards.
+    """
+    if handed_off:
+        return ["Book", "Another time", "Not now"]
+    chips = ["Book", "Another time", "Not now", "Talk to a person"]
+    if intent not in ("service", "warranty"):
+        # Booking is still offered, but it stops leading an answer that was
+        # never about a visit.
+        chips = ["Another time", "Not now", "Book", "Talk to a person"]
+    return chips
 
 
 @router.get("/chat/why/{decision_id}")

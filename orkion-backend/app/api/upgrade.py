@@ -351,6 +351,148 @@ async def upgrade_demo_data(
     except Exception as exc:
         report["kpi"] = f"failed: {exc}"
 
+    # ── the two roles the first seed never created (F14) ─────────────────────
+    # The permissions matrix has carried five roles all along, but only three
+    # of them had anyone to sign in as, so nobody could see the call queue or
+    # the cases-board landing. Both are store 1, beside the existing advisor.
+    try:
+        from app.core.security import hash_password
+        from app.models.store import Store
+
+        store_id = (
+            await db.execute(
+                select(Store.id).where(Store.tenant_id == tenant_id).order_by(Store.name).limit(1)
+            )
+        ).scalar_one_or_none()
+        added_staff = []
+        if store_id is not None:
+            for name, email, role in (
+                ("Sameer Khan", "sameer.khan@prestige.in", StaffRole.bdc_agent),
+                ("Kiran Rao", "kiran.rao@prestige.in", StaffRole.service_manager),
+            ):
+                exists = (
+                    await db.execute(select(StaffUser.id).where(StaffUser.email == email))
+                ).scalar_one_or_none()
+                if exists is None:
+                    db.add(
+                        StaffUser(
+                            tenant_id=tenant_id,
+                            store_id=store_id,
+                            role=role,
+                            full_name=name,
+                            email=email,
+                            hashed_password=hash_password("Orkion@123"),
+                            is_active=True,
+                        )
+                    )
+                    added_staff.append(email)
+            await db.flush()
+        report["staff_added"] = added_staff
+    except Exception as exc:
+        report["staff"] = f"failed: {exc}"
+
+    # ── the rest of the glovebox (F1) ────────────────────────────────────────
+    # The seed filed insurance and the registration only. The spec's glovebox
+    # is five papers, and one of them has to be close to running out or the
+    # nightly expiry scan has nothing to find and nothing to prove.
+    try:
+        from app.models.document import DocType, Document
+
+        papers = 0
+        near_expiry = 0
+        pairs = list(
+            (
+                await db.execute(
+                    select(Customer, Vehicle)
+                    .join(Vehicle, Vehicle.customer_id == Customer.id)
+                    .where(Customer.tenant_id == tenant_id)
+                )
+            ).all()
+        )
+        for index, (customer, vehicle) in enumerate(pairs):
+            have = set(
+                (
+                    await db.execute(
+                        select(Document.doc_type).where(Document.vehicle_id == vehicle.id)
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            have = {d.value if hasattr(d, "value") else str(d) for d in have}
+            rng = _seeded("glovebox", str(vehicle.id))
+            # The PUC is the paper that genuinely runs out every six months in
+            # India, so it is the one placed inside the 30-day window.
+            wanted = [
+                (
+                    DocType.puc,
+                    "PUC_Certificate.pdf",
+                    "Authorised PUC Centre",
+                    today + timedelta(days=18 + index % 9),
+                ),
+                (
+                    DocType.warranty_card,
+                    "Warranty_Card.pdf",
+                    "Manufacturer",
+                    vehicle.warranty_expiry_date,
+                ),
+                (
+                    DocType.fastag,
+                    "FASTag_Account.pdf",
+                    "ICICI Bank FASTag",
+                    today + timedelta(days=300 + rng.randrange(0, 120)),
+                ),
+            ]
+            for doc_type, filename, issuer, expires in wanted:
+                if doc_type.value in have:
+                    continue
+                db.add(
+                    Document(
+                        tenant_id=tenant_id,
+                        customer_id=customer.id,
+                        vehicle_id=vehicle.id,
+                        doc_type=doc_type,
+                        file_path=f"seed/{vehicle.id}/{filename}",
+                        original_filename=filename,
+                        expires_at=expires,
+                        issuer=issuer,
+                        doc_number=f"{doc_type.value.upper()[:3]}-{str(vehicle.id)[:8].upper()}",
+                        ocr_confidence=round(0.88 + rng.random() * 0.1, 2),
+                        verified=True,
+                    )
+                )
+                papers += 1
+                if expires and 0 <= (expires - today).days <= 30:
+                    near_expiry += 1
+        await db.flush()
+        report["glovebox_papers_added"] = papers
+        report["glovebox_near_expiry"] = near_expiry
+    except Exception as exc:
+        report["glovebox"] = f"failed: {exc}"
+
+    # ── the warranty contrast the spec is built on (F6) ──────────────────────
+    # Owner A drives 80 km a day and is supposed to reach the end of cover on
+    # distance well before Owner B reaches it on time. With an open-ended km
+    # limit that can never happen, so every demo car carries the km cap its
+    # warranty actually has: three years or 40,000 km, whichever comes first.
+    try:
+        cap_set = 0
+        vehicles = list(
+            (
+                await db.execute(select(Vehicle).where(Vehicle.tenant_id == tenant_id))
+            )
+            .scalars()
+            .all()
+        )
+        for vehicle in vehicles:
+            if (vehicle.warranty_distance_km or 0) > 60_000 or not vehicle.warranty_distance_km:
+                vehicle.warranty_distance_km = 40_000
+                cap_set += 1
+        await db.flush()
+        report["warranty_caps_set"] = cap_set
+    except Exception as exc:
+        report["warranty_caps"] = f"failed: {exc}"
+
     await db.commit()
     report["status"] = "ok"
     report["effective_date"] = today.isoformat()

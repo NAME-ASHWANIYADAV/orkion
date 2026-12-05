@@ -672,6 +672,13 @@ async def _service(
     }
 
 
+async def service_times(
+    db: AsyncSession, *, ids: list[uuid.UUID], start: datetime, end: datetime
+) -> dict:
+    """The two service medians the spec names, for anyone outside this module."""
+    return await _service(db, ids=ids, start=start, end=end)
+
+
 # ── snapshots and the month close ─────────────────────────────────────────────
 
 
