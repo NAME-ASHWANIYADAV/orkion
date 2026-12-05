@@ -44,19 +44,28 @@ export interface StaffIdentity {
   scope?: string;
 }
 
+/**
+ * What a sign-in hands back. The refresh token outlives the sign-in token and
+ * is what keeps a day-old session working, so it has to be stored too.
+ */
+export interface Tokens {
+  access_token: string;
+  refresh_token?: string | null;
+}
+
 export const auth = {
   ownerRegister: (data: { full_name: string; email: string; password: string; phone?: string }) =>
-    request<{ access_token: string }>("/api/v1/auth/owner/register", "none", {
+    request<Tokens>("/api/v1/auth/owner/register", "none", {
       method: "POST",
       body: JSON.stringify(data),
     }),
   ownerLogin: (email: string, password: string) =>
-    request<{ access_token: string }>("/api/v1/auth/owner/login", "none", {
+    request<Tokens>("/api/v1/auth/owner/login", "none", {
       method: "POST",
       body: JSON.stringify({ email, password }),
     }),
   staffLogin: (email: string, password: string) =>
-    request<{ access_token: string } & Partial<StaffIdentity>>("/api/v1/auth/staff/login", "none", {
+    request<Tokens & Partial<StaffIdentity>>("/api/v1/auth/staff/login", "none", {
       method: "POST",
       body: JSON.stringify({ email, password }),
     }),

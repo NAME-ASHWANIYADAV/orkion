@@ -1,11 +1,11 @@
 import React, { useEffect, useState } from "react";
-import { NavigationContainer } from "@react-navigation/native";
+import { NavigationContainer, useNavigationContainerRef } from "@react-navigation/native";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
 import { Ionicons } from "@expo/vector-icons";
-import { ActivityIndicator, View } from "react-native";
+import { ActivityIndicator, Alert, View } from "react-native";
 import { staff } from "@/api";
-import { getOwnerToken, getStaffToken } from "@/api/client";
+import { getOwnerToken, getStaffToken, onAuthLost } from "@/api/client";
 import { colors } from "@/theme";
 
 // Auth
@@ -228,6 +228,21 @@ function StaffTabs() {
 
 export default function AppNavigator() {
   const [initialRoute, setInitialRoute] = useState<string | null>(null);
+  const navRef = useNavigationContainerRef();
+
+  // A session that has run out and cannot be renewed: say so once and go back
+  // to sign-in, rather than leaving the person on a screen where nothing will
+  // ever load again.
+  useEffect(
+    () =>
+      onAuthLost(() => {
+        Alert.alert("Signed out", "Your session has ended. Please sign in again.");
+        if (navRef.isReady()) {
+          navRef.reset({ index: 0, routes: [{ name: "Login" as never }] });
+        }
+      }),
+    [navRef]
+  );
 
   useEffect(() => {
     (async () => {
@@ -248,7 +263,7 @@ export default function AppNavigator() {
   }
 
   return (
-    <NavigationContainer>
+    <NavigationContainer ref={navRef}>
       <Stack.Navigator
         initialRouteName={initialRoute}
         screenOptions={{ headerShown: false, animation: "slide_from_right" }}

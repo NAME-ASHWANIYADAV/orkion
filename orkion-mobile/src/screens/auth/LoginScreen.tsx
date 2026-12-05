@@ -43,12 +43,12 @@ export default function LoginScreen() {
     setLoading(true);
     try {
       if (mode === "owner") {
-        const { access_token } = await auth.ownerLogin(e, p);
-        await setOwnerToken(access_token);
+        const { access_token, refresh_token } = await auth.ownerLogin(e, p);
+        await setOwnerToken(access_token, refresh_token);
         navigation.replace("OwnerTabs");
       } else {
-        const { access_token } = await auth.staffLogin(e, p);
-        await setStaffToken(access_token);
+        const { access_token, refresh_token } = await auth.staffLogin(e, p);
+        await setStaffToken(access_token, refresh_token);
         navigation.replace("StaffTabs");
       }
     } catch (err: any) {

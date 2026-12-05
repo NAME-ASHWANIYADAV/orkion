@@ -24,13 +24,13 @@ export default function RegisterScreen() {
     }
     setLoading(true);
     try {
-      const { access_token } = await auth.ownerRegister({
+      const { access_token, refresh_token } = await auth.ownerRegister({
         full_name: fullName.trim(),
         email: email.trim(),
         password,
         phone: phone.trim() || undefined,
       });
-      await setOwnerToken(access_token);
+      await setOwnerToken(access_token, refresh_token);
       navigation.replace("OwnerTabs");
     } catch (e: any) {
       Alert.alert("Registration failed", e.message || "Please try again.");

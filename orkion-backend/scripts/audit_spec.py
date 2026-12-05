@@ -86,6 +86,11 @@ class Api:
         return b if s == 200 else None
 
 
+def Article(word: str) -> str:
+    """"An owner", "A staff" — so the printed lines read like English."""
+    return "An" if word[:1].lower() in "aeiou" else "A"
+
+
 def sign_in(base: str, kind: str, email: str, password: str):
     status, body = Api(base).post(
         f"/api/v1/auth/{kind}/login", {"email": email, "password": password}
@@ -935,6 +940,41 @@ def run(base: str) -> int:
 
     # ── Cross-cutting ────────────────────────────────────────────────────────
     print("\n[Cross-cutting engineering]")
+
+    # A sign-in token lasts a day. The app kept only that one and threw the
+    # refresh token away, so the morning after signing in every screen failed
+    # and the errors read like a broken server rather than an expired session.
+    for kind, email, password in (
+        ("owner", OWNER_A[0], OWNER_A[1]),
+        ("staff", ADMIN, STAFF_PW),
+    ):
+        sl, login = Api(base).post(
+            f"/api/v1/auth/{kind}/login", {"email": email, "password": password}
+        )
+        login = login if isinstance(login, dict) else {}
+        token = login.get("refresh_token")
+        a.check("XC", f"{Article(kind)} {kind} sign-in hands back a refresh token", bool(token),
+                f"login keys -> {sorted(login)}")
+        if not token:
+            continue
+        sr, renewed = Api(base).post(
+            f"/api/v1/auth/{kind}/refresh", {"refresh_token": token}
+        )
+        renewed = renewed if isinstance(renewed, dict) else {}
+        a.check("XC", f"{Article(kind)} {kind} session renews without signing in again",
+                sr == 200 and bool(renewed.get("access_token")),
+                f"refresh -> {sr}")
+        if renewed.get("access_token"):
+            probe = Api(base, renewed["access_token"])
+            path = "/api/v1/journey/home" if kind == "owner" else "/api/v1/staff/me"
+            sp, _ = probe.get(path)
+            a.check("XC", f"The renewed {kind} token works on a real screen",
+                    sp == 200, f"{path} -> {sp}")
+        sb, _ = Api(base).post(
+            f"/api/v1/auth/{kind}/refresh", {"refresh_token": "not-a-token"}
+        )
+        a.check("XC", f"A forged {kind} refresh token is refused", sb == 401,
+                f"forged refresh -> {sb}")
 
     a.check("XC", "One decision path: every decision leaves a reason row", bool(drows),
             f"{len(drows)} rows")
