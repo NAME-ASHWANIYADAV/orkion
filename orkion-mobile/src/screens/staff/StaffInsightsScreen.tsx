@@ -23,7 +23,7 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
-import { useFocusEffect } from "@react-navigation/native";
+import { useFocusEffect, useNavigation } from "@react-navigation/native";
 import { Ionicons } from "@expo/vector-icons";
 import { ApiError, analytics, staff } from "@/api";
 import type { OutboxItem, StaffIdentity } from "@/api";
@@ -48,6 +48,18 @@ interface KpiStrip {
   silent_decisions?: number;
   decisions_this_month?: number;
   period_month?: string;
+}
+
+/** One owner the model puts at risk, with the reasons it used. */
+interface AtRiskOwner {
+  customer_id: string;
+  full_name: string;
+  churn_risk_score: number;
+  last_service_date: string | null;
+  days_since_service: number | null;
+  has_open_complaint: boolean;
+  loyalty_tier: string | null;
+  reasons: string[];
 }
 
 interface ArmFigures {
@@ -100,7 +112,10 @@ function explain(e: unknown, fallback: string): string {
 }
 
 export default function StaffInsightsScreen() {
+  const navigation = useNavigation<any>();
   const [me, setMe] = useState<StaffIdentity | null>(null);
+  const [atRisk, setAtRisk] = useState<AtRiskOwner[]>([]);
+  const [showAtRisk, setShowAtRisk] = useState(false);
   const [kpis, setKpis] = useState<KpiStrip | null>(null);
   const [headline, setHeadline] = useState<Headline | null>(null);
   const [months, setMonths] = useState<Array<{ period: string; figures: Headline | null }>>([]);
@@ -121,13 +136,17 @@ export default function StaffInsightsScreen() {
         return;
       }
 
-      const [strip, head, svc, queued] = await Promise.all([
+      const [strip, head, svc, queued, risky] = await Promise.all([
         analytics.kpis() as Promise<KpiStrip>,
         analytics.dashboard() as Promise<Headline>,
         analytics.serviceSummary().catch(() => ({ repair_orders_by_status: {} })),
         staff.outbox("queued").catch(() => [] as OutboxItem[]),
+        // The owners behind the at-risk figure. A number nobody can open is
+        // not a measurement, so the tile below is a button onto this list.
+        analytics.churnList(20).catch(() => [] as AtRiskOwner[]) as Promise<AtRiskOwner[]>,
       ]);
       setKpis(strip);
+      setAtRisk(Array.isArray(risky) ? risky : []);
       setHeadline(head);
       setService(svc.repair_orders_by_status ?? {});
       setOutbox(Array.isArray(queued) ? queued : []);
@@ -257,16 +276,26 @@ export default function StaffInsightsScreen() {
                       Every owner this dealer has, across {kpis.total_vehicles} cars.
                     </Text>
                   </View>
-                  <View style={styles.tile}>
+                  <TouchableOpacity
+                    style={styles.tile}
+                    activeOpacity={0.85}
+                    disabled={!atRisk.length}
+                    onPress={() => setShowAtRisk((open) => !open)}
+                  >
                     <Text style={[styles.tileValue, { color: colors.red }]}>
                       {kpis.high_churn_risk}
                     </Text>
                     <Text style={styles.tileLabel}>At risk of leaving</Text>
                     <Text style={styles.tileDef}>
-                      Owners the model puts above a six-in-ten chance of drifting away. A model's
+                      Owners the model puts above a one-in-two chance of drifting away. A model's
                       guess, not a measurement.
                     </Text>
-                  </View>
+                    {atRisk.length ? (
+                      <Text style={styles.tileOpen}>
+                        {showAtRisk ? "Hide who they are" : "See who they are"}
+                      </Text>
+                    ) : null}
+                  </TouchableOpacity>
                   <View style={styles.tile}>
                     <Text style={[styles.tileValue, { color: colors.orange }]}>
                       {kpis.open_cases}
@@ -308,6 +337,41 @@ export default function StaffInsightsScreen() {
                     </Text>
                   </View>
                 </View>
+                {showAtRisk && atRisk.length ? (
+                  <Card style={{ gap: spacing.sm }}>
+                    <Text style={styles.riskHead}>
+                      The {atRisk.length} owners behind that number
+                    </Text>
+                    <Text style={styles.footnote}>
+                      Worst first. Each line says what the model used, so the figure can be
+                      argued with. Tap an owner to open their file.
+                    </Text>
+                    {atRisk.map((owner) => (
+                      <TouchableOpacity
+                        key={owner.customer_id}
+                        activeOpacity={0.85}
+                        style={styles.riskRow}
+                        onPress={() =>
+                          navigation.navigate("Owner360", { customerId: owner.customer_id })
+                        }
+                      >
+                        <View style={{ flex: 1 }}>
+                          <Text style={styles.riskName}>{owner.full_name}</Text>
+                          <Text style={styles.tileDef}>
+                            {(owner.reasons ?? []).join(" · ") ||
+                              (owner.days_since_service != null
+                                ? `${owner.days_since_service} days since their last visit`
+                                : "No service history")}
+                          </Text>
+                        </View>
+                        <Text style={styles.riskScore}>
+                          {Math.round((owner.churn_risk_score ?? 0) * 100)}%
+                        </Text>
+                        <Ionicons name="chevron-forward" size={16} color={colors.textFaint} />
+                      </TouchableOpacity>
+                    ))}
+                  </Card>
+                ) : null}
               </>
             ) : null}
 
@@ -550,6 +614,24 @@ const styles = StyleSheet.create({
   tileValue: { fontSize: 24, fontWeight: "800", color: colors.text },
   tileLabel: { ...typography.body, fontWeight: "600", marginTop: 2 },
   tileDef: { ...typography.caption, lineHeight: 15 },
+  tileOpen: {
+    ...typography.small,
+    color: colors.teal,
+    fontWeight: "700",
+    marginTop: spacing.xs,
+  },
+
+  riskHead: { ...typography.body, color: colors.text, fontWeight: "700" },
+  riskRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.sm,
+    paddingVertical: spacing.xs,
+    borderTopWidth: 1,
+    borderTopColor: colors.cardBorder,
+  },
+  riskName: { ...typography.small, color: colors.text, fontWeight: "700" },
+  riskScore: { ...typography.small, color: colors.red, fontWeight: "800" },
 
   compareHead: { flexDirection: "row", alignItems: "flex-end", gap: spacing.sm },
   compareHeadText: { ...typography.small, color: colors.text, fontWeight: "700", textAlign: "right" },
