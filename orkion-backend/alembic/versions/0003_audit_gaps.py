@@ -63,7 +63,7 @@ def _index(name: str, table: str, columns: list[str], **kwargs) -> None:
         {"n": name},
     ).scalar()
     if not exists:
-        _index(name, table, columns, **kwargs)
+        op.create_index(name, table, columns, **kwargs)
 
 
 def _has_column(table: str, column: str) -> bool:
