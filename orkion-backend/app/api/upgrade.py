@@ -277,12 +277,12 @@ async def upgrade_demo_data(
 
     # ------------------------------------------------------- twins up to date
     try:
-        from app.services.owner_twin import rebuild_twin
+        from app.services.owner_twin import refresh_twin
 
         rebuilt = 0
         for customer in customers:
             try:
-                await rebuild_twin(db, customer_id=customer.id)
+                await refresh_twin(db, customer.id)
                 rebuilt += 1
             except Exception:
                 continue
@@ -291,6 +291,36 @@ async def upgrade_demo_data(
         report["twins"] = "rebuild helper not available"
     except Exception as exc:
         report["twins"] = f"failed: {exc}"
+
+    # ------------------------------------------------- a month of KPI history
+    # The dealer's numbers and the holdout comparison need something to show
+    # before anyone has closed a month. Six months back, each one frozen except
+    # the current one, which keeps moving as the demo runs.
+    try:
+        from app.services.kpi import period_of, snapshot_month
+
+        months: list[str] = []
+        year, month = today.year, today.month
+        for _ in range(6):
+            months.append(f"{year:04d}-{month:02d}")
+            month -= 1
+            if month == 0:
+                month, year = 12, year - 1
+        current = period_of(today)
+        taken = 0
+        for period in reversed(months):
+            try:
+                rows = await snapshot_month(
+                    db, tenant_id=tenant_id, period_month=period, freeze=period != current
+                )
+                taken += len(rows)
+            except Exception:
+                continue
+        report["kpi_rows_written"] = taken
+    except ImportError:
+        report["kpi"] = "module not deployed yet"
+    except Exception as exc:
+        report["kpi"] = f"failed: {exc}"
 
     await db.commit()
     report["status"] = "ok"
