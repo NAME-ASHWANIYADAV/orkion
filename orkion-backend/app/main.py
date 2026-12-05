@@ -5,7 +5,6 @@ from contextlib import asynccontextmanager
 import httpx
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.staticfiles import StaticFiles
 
 from app.api import (
     auth,
@@ -71,7 +70,10 @@ app.add_middleware(
 
 # Mount static file uploads
 pathlib.Path(settings.UPLOAD_DIR).mkdir(parents=True, exist_ok=True)
-app.mount("/files", StaticFiles(directory=settings.UPLOAD_DIR), name="files")
+# Uploaded documents are NOT mounted here. They are served by
+# app/api/documents.py:open_document_file, which checks a signature bound to
+# the document id, its path and a ten-minute expiry. A static mount would
+# have handed any owner's insurance paper to anyone who guessed the path.
 
 # Routers — auth needs /api/v1 prefix; others already have it in their own prefix
 app.include_router(auth.router, prefix="/api/v1")

@@ -860,11 +860,17 @@ async def list_conversations(
     the thread — the thing an advisor actually needs to know, there being no
     read receipt to go on.
     """
+    from app.api.staff import customer_scope
+
+    in_scope = select(Customer.id).where(*customer_scope(staff)).scalar_subquery()
     query = (
         select(Conversation, OwnerAccount.full_name)
         .join(Customer, Customer.id == Conversation.customer_id)
         .join(OwnerAccount, OwnerAccount.id == Customer.owner_account_id)
-        .where(Conversation.tenant_id == staff.tenant_id)
+        .where(
+            Conversation.tenant_id == staff.tenant_id,
+            Conversation.customer_id.in_(in_scope),
+        )
     )
     if held is True:
         query = query.where(Conversation.held_by_id.is_not(None))
@@ -964,6 +970,13 @@ async def _staff_conversation(
     conv = await session.get(Conversation, conversation_id)
     if not conv or conv.tenant_id != staff.tenant_id:
         raise HTTPException(status_code=404, detail="Conversation not found")
+    # The same row-level rule the customer lists use: an advisor at one store
+    # does not get to read another store's threads by id. Lazily imported so
+    # this module and app.api.staff stay independent.
+    if conv.customer_id is not None:
+        from app.api.staff import scoped_customer
+
+        await scoped_customer(session, staff, conv.customer_id)
     return conv
 
 
@@ -1011,7 +1024,12 @@ async def staff_reply(
     Replying takes the thread over if nobody holds it yet: a person and the AI
     both answering the same owner is the bug this closes, not a feature.
     """
+    from app.api.staff import require_capability
+
     conv = await _staff_conversation(session, conversation_id, staff)
+    # Replying holds the thread, so it needs the same capability as taking it
+    # over. The rule lives in `app.api.staff`; this does not invent its own.
+    require_capability(staff, "take_over_conversation")
     when = await clock_now(session, staff.tenant_id)
 
     msg = Message(
@@ -1045,8 +1063,17 @@ async def take_over_conversation(
     staff: Annotated[StaffUser, Depends(get_current_staff)],
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> dict:
-    """A person takes the thread. The AI stops replying until it is handed back."""
+    """A person takes the thread. The AI stops replying until it is handed back.
+
+    Who may do this is a role question, and the role's capabilities are already
+    defined in `app.api.staff` — a salesperson, for instance, does not get a
+    service thread. Imported inside the handler to keep the two modules from
+    importing each other at load.
+    """
+    from app.api.staff import require_capability
+
     conv = await _staff_conversation(session, conversation_id, staff)
+    require_capability(staff, "take_over_conversation")
     if conv.held_by_id is not None and conv.held_by_id != staff.id:
         holder = (
             await session.execute(
@@ -1082,7 +1109,11 @@ async def hand_back_conversation(
     staff: Annotated[StaffUser, Depends(get_current_staff)],
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> dict:
-    """The person is done; the AI may answer again."""
+    """The person is done; the AI may answer again.
+
+    Deliberately not gated on a capability: letting go of a thread must never be
+    the thing that fails, or an owner sits waiting on an advisor who has left.
+    """
     conv = await _staff_conversation(session, conversation_id, staff)
     when = await clock_now(session, staff.tenant_id)
     conv.held_by_id = None

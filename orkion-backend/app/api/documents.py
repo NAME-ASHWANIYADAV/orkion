@@ -28,6 +28,7 @@ from typing import Annotated
 
 import aiofiles
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -96,7 +97,11 @@ def _doc_to_out(doc: Document, today: date) -> dict:
     expiry = doc.expires_at
     is_expired = bool(expiry and expiry < today)
     days = (expiry - today).days if expiry else None
-    file_url = f"/files/{doc.file_path}" if doc.file_path else None
+    # Deliberately not a fetchable path. The bytes come from
+    # GET /{id}/open, which signs a link good for ten minutes; a bare
+    # /files/<path> would have served any owner's paper to anyone who
+    # guessed it.
+    file_url = None
     return {
         "id": str(doc.id),
         "doc_type": _doc_type_value(doc),
@@ -146,22 +151,30 @@ def _parse_doc_type(raw: str) -> DocType:
         )
 
 
-def sign_open_url(document_id: uuid.UUID, file_path: str, expires_at: datetime) -> str:
-    """A short-lived link to one document, signed with the app's secret key."""
-    exp = int(expires_at.timestamp())
-    payload = f"{document_id}:{exp}"
-    sig = hmac.new(
+def _signature(document_id: uuid.UUID | str, file_path: str, exp: int) -> str:
+    """The path is part of what is signed, so one link cannot open another paper."""
+    payload = f"{document_id}:{file_path}:{exp}"
+    return hmac.new(
         settings.SECRET_KEY.encode(), payload.encode(), hashlib.sha256
     ).hexdigest()
-    return f"/files/{file_path}?doc={document_id}&exp={exp}&sig={sig}"
 
 
-def verify_open_url(document_id: uuid.UUID | str, exp: int, sig: str) -> bool:
-    """True when the signature matches and the link has not run out."""
-    expected = hmac.new(
-        settings.SECRET_KEY.encode(), f"{document_id}:{exp}".encode(), hashlib.sha256
-    ).hexdigest()
-    if not hmac.compare_digest(expected, sig or ""):
+def sign_open_url(document_id: uuid.UUID, file_path: str, expires_at: datetime) -> str:
+    """A short-lived link to one document, signed with the app's secret key.
+
+    It points at this router, not at a static directory: the bytes are only
+    served by `open_document_file` below, which checks the signature first.
+    """
+    exp = int(expires_at.timestamp())
+    sig = _signature(document_id, file_path, exp)
+    return f"/api/v1/documents/file/{file_path}?doc={document_id}&exp={exp}&sig={sig}"
+
+
+def verify_open_url(
+    document_id: uuid.UUID | str, exp: int, sig: str, file_path: str = ""
+) -> bool:
+    """True when the signature matches this exact path and the link is still good."""
+    if not hmac.compare_digest(_signature(document_id, file_path, exp), sig or ""):
         return False
     return datetime.now(timezone.utc).timestamp() <= exp
 
@@ -373,6 +386,28 @@ async def open_document(
         "file_name": doc.original_filename,
         "has_file": bool(doc.file_path),
     }
+
+
+@router.get("/file/{file_path:path}")
+async def open_document_file(file_path: str, doc: str = "", exp: int = 0, sig: str = ""):
+    """Serve one document's bytes, and only to a link this server signed.
+
+    There is no token here on purpose: the owner's phone hands the signed URL
+    to the system viewer, which carries no Authorization header. The signature
+    covers the document id, the path and the expiry, so the link opens exactly
+    one paper for exactly ten minutes.
+    """
+    if not verify_open_url(doc, exp, sig, file_path):
+        raise HTTPException(status_code=403, detail="This link has expired. Open the paper again.")
+
+    root = pathlib.Path(settings.UPLOAD_DIR).resolve()
+    target = (root / file_path).resolve()
+    # A signed path still gets the traversal check: the secret could leak, the
+    # filesystem should not become readable when it does.
+    if not target.is_file() or root not in target.parents:
+        raise HTTPException(status_code=404, detail="That file is no longer stored.")
+
+    return FileResponse(target, filename=target.name)
 
 
 @router.patch("/{document_id}")

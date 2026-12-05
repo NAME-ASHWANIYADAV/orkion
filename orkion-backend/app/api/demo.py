@@ -561,6 +561,26 @@ async def deal_delivered(
         await db.execute(select(OwnerAccount).where(OwnerAccount.email == email))
     ).scalar_one_or_none()
     created = owner is None
+    if owner is not None:
+        # The sign-in is shared across dealers, so reusing an account that
+        # already belongs to another dealer's owner would hand this dealer a
+        # customer who is not theirs. Reuse is only for the same tenant.
+        elsewhere = (
+            await db.execute(
+                select(Customer.id).where(
+                    Customer.owner_account_id == owner.id,
+                    Customer.tenant_id != tenant_id,
+                )
+            )
+        ).first()
+        if elsewhere is not None:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    f"{email} is already an owner at another dealer. "
+                    "Use a different email for this demo."
+                ),
+            )
     if owner is None:
         owner = OwnerAccount(
             email=email,

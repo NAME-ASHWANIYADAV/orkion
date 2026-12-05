@@ -70,9 +70,17 @@ async function fetchWithTimeout(url: string, options: RequestInit, ms: number): 
 
 export class ApiError extends Error {
   status: number;
-  constructor(message: string, status: number) {
+  /**
+   * The server's whole `detail` when it sent an object rather than a string.
+   * A refused booking, for example, comes back with the id of the visit the
+   * owner already has and the plain-words reason; a screen can only offer
+   * "open that booking" if those survive the throw.
+   */
+  detail?: Record<string, any>;
+  constructor(message: string, status: number, detail?: Record<string, any>) {
     super(message);
     this.status = status;
+    this.detail = detail;
   }
 }
 
@@ -127,13 +135,17 @@ async function request<T>(
       }
 
       if (!response.ok) {
-        const detail =
-          typeof data?.detail === "string"
-            ? data.detail
-            : Array.isArray(data?.detail)
-            ? data.detail.map((d: any) => d?.msg).filter(Boolean).join(", ")
+        const raw = data?.detail;
+        const isObject = raw && typeof raw === "object" && !Array.isArray(raw);
+        const message =
+          typeof raw === "string"
+            ? raw
+            : Array.isArray(raw)
+            ? raw.map((d: any) => d?.msg).filter(Boolean).join(", ")
+            : isObject && typeof raw.message === "string"
+            ? raw.message
             : `HTTP ${response.status}`;
-        throw new ApiError(detail, response.status);
+        throw new ApiError(message, response.status, isObject ? raw : undefined);
       }
       return data as T;
     } catch (err: any) {

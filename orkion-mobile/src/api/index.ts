@@ -113,6 +113,8 @@ export interface VehicleDetail extends Vehicle {
 export const vehicles = {
   list: () => request<Vehicle[]>("/api/v1/vehicles/"),
   detail: (id: string) => request<VehicleDetail>(`/api/v1/vehicles/${id}`),
+  /** Same call as `detail`, kept because several screens were written against it. */
+  get: (id: string) => request<VehicleDetail>(`/api/v1/vehicles/${id}`),
 };
 
 /* ========================================================================= *
@@ -784,6 +786,29 @@ export const documents = {
     }>(`/api/v1/documents/${id}/renew`),
   confirm: (id: string, data: { doc_number?: string; issuer?: string; expiry_date?: string }) =>
     patch(`/api/v1/documents/${id}`, { ...data, verified: true }),
+  upload: (data: {
+    doc_type: string;
+    vehicle_id?: string;
+    issuer?: string;
+    doc_number?: string;
+    expiry_date?: string;
+    file_name?: string;
+  }) => post("/api/v1/documents/upload", data),
+  uploadForVehicle: (
+    vehicleId: string,
+    data: {
+      doc_type: string;
+      issuer?: string;
+      doc_number?: string;
+      expiry_date?: string;
+      file_name?: string;
+    },
+  ) => post(`/api/v1/documents/vehicle/${vehicleId}/upload`, data),
+  /** Removes the owner's own paper. The backend keeps the audit trail. */
+  delete: (id: string) =>
+    request<{ deleted: boolean; document_id: string }>(`/api/v1/documents/${id}`, "owner", {
+      method: "DELETE",
+    }),
 };
 
 /* ========================================================================= *

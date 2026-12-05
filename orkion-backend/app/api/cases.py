@@ -28,11 +28,12 @@ from sqlalchemy.orm import selectinload
 
 from app.core.deps import get_current_owner, get_current_staff
 from app.db.session import get_session
-from app.models.ai import Case, OwnerTwin
+from app.models.ai import Case, Conversation, OwnerTwin
 from app.models.engine import CaseEvent, StaffTask
 from app.models.owner import Customer, OwnerAccount
 from app.models.service import Appointment
 from app.models.staff import StaffUser
+from app.models.vehicle import Vehicle
 from app.services.clock import now as clock_now
 from app.services.clock import today as clock_today
 from app.services.decisions import log_decision
@@ -295,6 +296,32 @@ async def create_case(
     customer = await _owner_customer(session, owner)
     when = await clock_now(session, customer.tenant_id)
 
+    # The ids come off the phone, so they are checked against this owner's own
+    # rows. Without this, a case could be hung off someone else's car or
+    # someone else's thread just by sending a different uuid.
+    if body.vehicle_id is not None:
+        owns_vehicle = (
+            await session.execute(
+                select(Vehicle.id).where(
+                    Vehicle.id == body.vehicle_id, Vehicle.customer_id == customer.id
+                )
+            )
+        ).scalar_one_or_none()
+        if owns_vehicle is None:
+            raise HTTPException(status_code=404, detail="That car is not on your account.")
+
+    if body.conversation_id is not None:
+        owns_thread = (
+            await session.execute(
+                select(Conversation.id).where(
+                    Conversation.id == body.conversation_id,
+                    Conversation.customer_id == customer.id,
+                )
+            )
+        ).scalar_one_or_none()
+        if owns_thread is None:
+            raise HTTPException(status_code=404, detail="That conversation is not yours.")
+
     case = Case(
         tenant_id=customer.tenant_id,
         customer_id=customer.id,
@@ -389,9 +416,33 @@ async def list_staff_cases(
     case_type: str | None = None,
     limit: int = 50,
 ) -> list[dict]:
-    query = select(Case).where(Case.tenant_id == staff.tenant_id)
+    """The staff case list, scoped by `app.api.staff` and nothing else.
+
+    This route used to run its own `tenant_id`-only query, which is how the
+    audit got "the header shows 2 open cases while the board shows 1" — the
+    board was scoped to the advisor's store and this was not. The scope comes
+    from `case_board_terms()` now, the same terms behind `/api/v1/staff/cases`
+    and its header count, so the two cannot drift.
+
+    Asking for a specific `status` steps outside the open board, so that branch
+    rebuilds the terms around the requested status — reusing `customer_scope()`,
+    which is the actual row-level-security rule, rather than restating it.
+    """
+    # Imported inside the handler: `app.api.staff` is the other side of this
+    # pair and importing it at module load would risk a cycle.
+    from app.api.staff import case_board_terms, customer_scope
+
     if status:
-        query = query.where(Case.status == status)
+        in_scope = select(Customer.id).where(*customer_scope(staff)).scalar_subquery()
+        terms = [
+            Case.tenant_id == staff.tenant_id,
+            Case.customer_id.in_(in_scope),
+            Case.status == status,
+        ]
+    else:
+        terms = case_board_terms(staff)
+
+    query = select(Case).where(*terms)
     if case_type:
         query = query.where(Case.case_type == case_type)
     rows = (
@@ -421,6 +472,12 @@ async def update_case(
     case = await session.get(Case, case_id)
     if not case or case.tenant_id != staff.tenant_id:
         raise HTTPException(status_code=404, detail="Case not found")
+
+    # The board is store-scoped, so moving a case must be too, or the scoping
+    # is decoration: anyone could patch a case id they were never shown.
+    from app.api.staff import scoped_customer
+
+    await scoped_customer(session, staff, case.customer_id)
 
     if body.status == "closed" and case.owner_confirmed_at is None:
         if not await _follow_up_elapsed(session, case):

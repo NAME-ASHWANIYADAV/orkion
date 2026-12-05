@@ -27,6 +27,45 @@ NEW_UUID = sa.text("gen_random_uuid()")
 NOW = sa.text("now()")
 
 
+def _has_table(table: str) -> bool:
+    bind = op.get_bind()
+    return bool(
+        bind.execute(
+            sa.text(
+                "SELECT 1 FROM information_schema.tables "
+                "WHERE table_name = :t AND table_schema = 'public'"
+            ),
+            {"t": table},
+        ).scalar()
+    )
+
+
+def _create(table: str, *columns) -> None:
+    """Create a table only when it isn't there.
+
+    A deploy that half-applied this migration, or a database stamped at head
+    with the tables already built, must still be able to run it. Postgres
+    rolls DDL back inside a transaction, but it does not help when the tables
+    arrived some other way, and a migration that can only run on a pristine
+    database is a migration that cannot be deployed.
+    """
+    if not _has_table(table):
+        op.create_table(table, *columns)
+
+
+def _index(name: str, table: str, columns: list[str], **kwargs) -> None:
+    """Create an index only when neither it nor an index of that name exists."""
+    bind = op.get_bind()
+    exists = bind.execute(
+        sa.text(
+            "SELECT 1 FROM pg_indexes WHERE schemaname = 'public' AND indexname = :n"
+        ),
+        {"n": name},
+    ).scalar()
+    if not exists:
+        _index(name, table, columns, **kwargs)
+
+
 def _has_column(table: str, column: str) -> bool:
     bind = op.get_bind()
     return bool(
@@ -48,7 +87,7 @@ def _add(table: str, column: sa.Column) -> None:
 
 def upgrade() -> None:
     # ---------------------------------------------------------------- recalls
-    op.create_table(
+    _create(
         "recalls",
         sa.Column("id", UUID, primary_key=True, server_default=NEW_UUID),
         sa.Column("tenant_id", UUID, sa.ForeignKey("tenants.id"), nullable=False),
@@ -65,9 +104,9 @@ def upgrade() -> None:
         sa.Column("issued_date", sa.Date(), nullable=True),
         sa.Column("created_at", sa.DateTime(timezone=True), server_default=NOW, nullable=False),
     )
-    op.create_index("ix_recalls_tenant", "recalls", ["tenant_id"])
+    _index("ix_recalls_tenant", "recalls", ["tenant_id"])
 
-    op.create_table(
+    _create(
         "vehicle_recalls",
         sa.Column("id", UUID, primary_key=True, server_default=NEW_UUID),
         sa.Column("recall_id", UUID, sa.ForeignKey("recalls.id"), nullable=False),
@@ -80,10 +119,10 @@ def upgrade() -> None:
         sa.Column("created_at", sa.DateTime(timezone=True), server_default=NOW, nullable=False),
         sa.UniqueConstraint("recall_id", "vehicle_id", name="uq_vehicle_recall"),
     )
-    op.create_index("ix_vehicle_recalls_vehicle", "vehicle_recalls", ["vehicle_id"])
+    _index("ix_vehicle_recalls_vehicle", "vehicle_recalls", ["vehicle_id"])
 
     # ------------------------------------------------------------------ trips
-    op.create_table(
+    _create(
         "trips",
         sa.Column("id", UUID, primary_key=True, server_default=NEW_UUID),
         sa.Column("tenant_id", UUID, sa.ForeignKey("tenants.id"), nullable=False),
@@ -103,10 +142,10 @@ def upgrade() -> None:
         sa.Column("source", sa.String(20), server_default="simulated", nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), server_default=NOW, nullable=False),
     )
-    op.create_index("ix_trips_customer", "trips", ["customer_id"])
+    _index("ix_trips_customer", "trips", ["customer_id"])
 
     # ---------------------------------------------------------- part readings
-    op.create_table(
+    _create(
         "part_readings",
         sa.Column("id", UUID, primary_key=True, server_default=NEW_UUID),
         sa.Column("vehicle_id", UUID, sa.ForeignKey("vehicles.id"), nullable=False),
@@ -118,10 +157,10 @@ def upgrade() -> None:
         sa.Column("measured_on", sa.Date(), nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), server_default=NOW, nullable=False),
     )
-    op.create_index("ix_part_readings_vehicle", "part_readings", ["vehicle_id", "part_key"])
+    _index("ix_part_readings_vehicle", "part_readings", ["vehicle_id", "part_key"])
 
     # --------------------------------------------------------- consent ledger
-    op.create_table(
+    _create(
         "consents",
         sa.Column("id", UUID, primary_key=True, server_default=NEW_UUID),
         sa.Column("tenant_id", UUID, sa.ForeignKey("tenants.id"), nullable=False),
@@ -133,10 +172,10 @@ def upgrade() -> None:
         sa.Column("notice_version", sa.String(20), server_default="1.0", nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), server_default=NOW, nullable=False),
     )
-    op.create_index("ix_consents_customer", "consents", ["customer_id", "purpose"])
+    _index("ix_consents_customer", "consents", ["customer_id", "purpose"])
 
     # ---------------------------------------------------------- KPI snapshots
-    op.create_table(
+    _create(
         "kpi_snapshots",
         sa.Column("id", UUID, primary_key=True, server_default=NEW_UUID),
         sa.Column("tenant_id", UUID, sa.ForeignKey("tenants.id"), nullable=False),
@@ -149,7 +188,7 @@ def upgrade() -> None:
     )
 
     # ------------------------------------------------------------ rewards
-    op.create_table(
+    _create(
         "rewards",
         sa.Column("id", UUID, primary_key=True, server_default=NEW_UUID),
         sa.Column("tenant_id", UUID, sa.ForeignKey("tenants.id"), nullable=False),
@@ -163,7 +202,7 @@ def upgrade() -> None:
         sa.Column("created_at", sa.DateTime(timezone=True), server_default=NOW, nullable=False),
     )
 
-    op.create_table(
+    _create(
         "redemptions",
         sa.Column("id", UUID, primary_key=True, server_default=NEW_UUID),
         sa.Column("tenant_id", UUID, sa.ForeignKey("tenants.id"), nullable=False),
@@ -177,7 +216,7 @@ def upgrade() -> None:
     )
 
     # -------------------------------------------------------------- staff tasks
-    op.create_table(
+    _create(
         "staff_tasks",
         sa.Column("id", UUID, primary_key=True, server_default=NEW_UUID),
         sa.Column("tenant_id", UUID, sa.ForeignKey("tenants.id"), nullable=False),
@@ -203,10 +242,10 @@ def upgrade() -> None:
         sa.Column("updated_at", sa.DateTime(timezone=True), server_default=NOW, nullable=False),
         sa.UniqueConstraint("supersede_key", name="uq_staff_tasks_supersede"),
     )
-    op.create_index("ix_staff_tasks_tenant_status", "staff_tasks", ["tenant_id", "status"])
+    _index("ix_staff_tasks_tenant_status", "staff_tasks", ["tenant_id", "status"])
 
     # ------------------------------------------------------ offer rules, offers
-    op.create_table(
+    _create(
         "offer_rules",
         sa.Column("id", UUID, primary_key=True, server_default=NEW_UUID),
         sa.Column("tenant_id", UUID, sa.ForeignKey("tenants.id"), nullable=False),
@@ -222,7 +261,7 @@ def upgrade() -> None:
         sa.UniqueConstraint("tenant_id", "rule_code", name="uq_offer_rule_code"),
     )
 
-    op.create_table(
+    _create(
         "offers",
         sa.Column("id", UUID, primary_key=True, server_default=NEW_UUID),
         sa.Column("tenant_id", UUID, sa.ForeignKey("tenants.id"), nullable=False),
@@ -242,10 +281,10 @@ def upgrade() -> None:
         sa.Column("created_at", sa.DateTime(timezone=True), server_default=NOW, nullable=False),
         sa.UniqueConstraint("supersede_key", name="uq_offers_supersede"),
     )
-    op.create_index("ix_offers_customer_status", "offers", ["customer_id", "status"])
+    _index("ix_offers_customer_status", "offers", ["customer_id", "status"])
 
     # ------------------------------------------------------- case status history
-    op.create_table(
+    _create(
         "case_events",
         sa.Column("id", UUID, primary_key=True, server_default=NEW_UUID),
         sa.Column("case_id", UUID, sa.ForeignKey("cases.id"), nullable=False),
@@ -255,10 +294,10 @@ def upgrade() -> None:
         sa.Column("actor_name", sa.String(255), nullable=True),
         sa.Column("created_at", sa.DateTime(timezone=True), server_default=NOW, nullable=False),
     )
-    op.create_index("ix_case_events_case", "case_events", ["case_id"])
+    _index("ix_case_events_case", "case_events", ["case_id"])
 
     # ---------------------------------------------------------- tenant settings
-    op.create_table(
+    _create(
         "tenant_settings",
         sa.Column("id", UUID, primary_key=True, server_default=NEW_UUID),
         sa.Column("tenant_id", UUID, sa.ForeignKey("tenants.id"), nullable=False),
@@ -269,7 +308,7 @@ def upgrade() -> None:
     )
 
     # ------------------------------------------------------------------ weather
-    op.create_table(
+    _create(
         "weather_outlooks",
         sa.Column("id", UUID, primary_key=True, server_default=NEW_UUID),
         sa.Column("tenant_id", UUID, sa.ForeignKey("tenants.id"), nullable=True),
@@ -280,7 +319,7 @@ def upgrade() -> None:
     )
 
     # -------------------------------------------------------------- push tokens
-    op.create_table(
+    _create(
         "push_tokens",
         sa.Column("id", UUID, primary_key=True, server_default=NEW_UUID),
         sa.Column("customer_id", UUID, sa.ForeignKey("customers.id"), nullable=False),

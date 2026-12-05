@@ -16,6 +16,10 @@ interface ButtonProps {
   loading?: boolean;
   disabled?: boolean;
   style?: StyleProp<ViewStyle>;
+  /** Spoken instead of the label, when the label alone is not enough. */
+  accessibilityLabel?: string;
+  /** What happens on the tap, for a screen reader. */
+  accessibilityHint?: string;
 }
 
 export default function Button({
@@ -25,12 +29,18 @@ export default function Button({
   loading = false,
   disabled = false,
   style,
+  accessibilityLabel,
+  accessibilityHint,
 }: ButtonProps) {
   return (
     <TouchableOpacity
       onPress={onPress}
       disabled={disabled || loading}
       activeOpacity={0.75}
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel ?? label}
+      accessibilityHint={accessibilityHint}
+      accessibilityState={{ disabled: disabled || loading, busy: loading }}
       style={[styles.base, styles[variant], (disabled || loading) && styles.disabled, style]}
     >
       {loading ? (

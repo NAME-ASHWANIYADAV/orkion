@@ -26,6 +26,7 @@ from sqlalchemy.orm import selectinload
 from app.models.document import Document
 from app.models.engine import Trip
 from app.models.service import Appointment, RepairOrder
+from app.services.decisions import explain
 from app.services.service_due import daily_km
 
 # The five layouts plus routine that Home can render. compute_stage returns one
@@ -623,7 +624,11 @@ async def build_timeline(
                     date_from=expiry,
                     date_to=None,
                     status="expired" if expiry < today else "upcoming",
-                    reason="warranty.near_expiry" if expiry >= today else "Cover has ended.",
+                    reason=(
+                        explain(["warranty.near_expiry"])[0]
+                        if expiry >= today
+                        else "Cover has ended."
+                    ),
                     source="vehicle.warranty",
                 )
             )

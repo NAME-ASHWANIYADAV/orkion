@@ -165,7 +165,10 @@ async def journey_home(
     odo = due["odometer_km"]
     ros = await _repair_orders(db, vehicle.id)
 
-    warranty = compute_warranty(vehicle, odometer_km=odo, today=today)
+    # detailed: the warranty-ending and out-of-warranty stages on Home list what
+    # stops being covered and what a plan costs, so Home must not have to make a
+    # second round trip to find out.
+    warranty = compute_warranty(vehicle, odometer_km=odo, today=today, detailed=True)
     stage = await compute_stage(
         db,
         vehicle=vehicle,
