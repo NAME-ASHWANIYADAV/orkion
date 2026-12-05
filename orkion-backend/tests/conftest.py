@@ -8,7 +8,8 @@ from app.main import app
 @pytest_asyncio.fixture
 async def client():
     """Async HTTP client wired to the FastAPI app (no real DB needed for import tests)."""
-    async with httpx.AsyncClient(app=app, base_url="http://test") as c:
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as c:
         yield c
 
 

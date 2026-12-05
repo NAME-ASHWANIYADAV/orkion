@@ -16,9 +16,9 @@ def test_all_routes_registered():
 
     expected = [
         "/api/v1/health",
-        "/auth/owner/register",
-        "/auth/owner/login",
-        "/auth/staff/login",
+        "/api/v1/auth/owner/register",
+        "/api/v1/auth/owner/login",
+        "/api/v1/auth/staff/login",
         "/api/v1/owners/me",
         "/api/v1/vehicles/",
         "/api/v1/staff/customers/",
