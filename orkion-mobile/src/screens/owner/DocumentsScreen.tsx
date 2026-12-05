@@ -1,196 +1,831 @@
-import React, { useEffect, useState } from "react";
+/**
+ * The glovebox — every paper that belongs to the car.
+ *
+ * The audit's findings here were that a tap on a paper did nothing, that no
+ * field was ever read off the page, that there was no way to renew anything,
+ * and that a scanned value was trusted without anybody looking at it. So:
+ *
+ *   - a tap opens the paper through `documents.open`, which hands back a link
+ *     good for ten minutes, and says so plainly when that fails;
+ *   - Renew says where to renew it and whether a reminder is already waiting;
+ *   - "Check the details" is the loop the audit asked for: the scanner reads,
+ *     a person confirms or corrects, and only then are the fields trusted;
+ *   - the papers running out soonest are at the top, and an expired one leads.
+ */
+import React, { useCallback, useMemo, useState } from "react";
 import {
-  View, Text, StyleSheet, FlatList, TouchableOpacity, Alert,
+  ActivityIndicator,
+  Alert,
+  KeyboardAvoidingView,
+  Linking,
+  Modal,
+  Platform,
+  Pressable,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
 } from "react-native";
+import { useFocusEffect, useRoute } from "@react-navigation/native";
 import { Ionicons } from "@expo/vector-icons";
 import * as DocumentPicker from "expo-document-picker";
-import { documents, vehicles } from "@/api";
-import type { DocumentItem, Vehicle } from "@/api";
+import { ApiError, API_URL, documents, getOwnerToken } from "@/api";
+import type { DocumentItem } from "@/api";
 import Card from "@/components/Card";
 import Header from "@/components/Header";
-import Spinner from "@/components/Spinner";
-import { colors, spacing, radius } from "@/theme";
-import { API_URL, getOwnerToken } from "@/api/client";
+import ServerBanner from "@/components/ServerBanner";
+import { fmtDate, fmtLabel } from "@/lib/format";
+import { colors, radius, spacing, typography } from "@/theme";
 
 const DOC_ICONS: Record<string, string> = {
   registration: "document-text-outline",
   insurance: "shield-checkmark-outline",
   puc: "leaf-outline",
-  warranty: "ribbon-outline",
+  warranty_card: "ribbon-outline",
   invoice: "receipt-outline",
+  fastag: "card-outline",
   other: "document-outline",
 };
 
-export default function DocumentsScreen() {
-  const [docs, setDocs] = useState<DocumentItem[]>([]);
-  const [vehicleList, setVehicleList] = useState<Vehicle[]>([]);
-  const [selectedVehicle, setSelectedVehicle] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [uploading, setUploading] = useState(false);
+/**
+ * Mirrors the server's own confidence floor. Below it the dealer checks the
+ * read by hand instead of the app acting on it — the owner is told that, and
+ * never shown the number itself.
+ */
+const CONFIDENCE_FLOOR = 0.75;
 
-  const load = async (vehicleId?: string) => {
-    const v = vehicleId ?? selectedVehicle;
-    if (v) {
-      documents.listForVehicle(v).then(setDocs).finally(() => setLoading(false));
-    } else {
-      documents.listMy().then(setDocs).finally(() => setLoading(false));
+const MONTHS = [
+  "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
+
+type Section = { key: string; title: string; note: string; docs: DocumentItem[] };
+
+/** Expired first, then whatever runs out soonest, then the ones with no date. */
+function groupDocs(docs: DocumentItem[]): Section[] {
+  const dated = docs
+    .filter((d) => d.expiry_date != null)
+    .sort((a, b) => (a.days_to_expiry ?? 0) - (b.days_to_expiry ?? 0));
+  const expired = dated.filter((d) => d.is_expired || (d.days_to_expiry ?? 0) < 0);
+  const live = dated.filter((d) => !expired.includes(d));
+  const undated = docs.filter((d) => d.expiry_date == null);
+
+  return [
+    {
+      key: "expired",
+      title: "Out of date",
+      note: "Driving without these is the kind of thing that costs money at a check post.",
+      docs: expired,
+    },
+    {
+      key: "live",
+      title: "Running out next",
+      note: "Soonest first.",
+      docs: live,
+    },
+    {
+      key: "undated",
+      title: "No expiry date",
+      note: "These do not lapse, so there is nothing to chase.",
+      docs: undated,
+    },
+  ].filter((s) => s.docs.length > 0);
+}
+
+/** The expiry in words, taken from the server's own day count. */
+function expiryLine(doc: DocumentItem): string {
+  if (!doc.expiry_date) return "No expiry date on this one.";
+  const when = fmtDate(doc.expiry_date);
+  const days = doc.days_to_expiry;
+  if (days == null) return `Expires ${when}.`;
+  if (days < 0) {
+    const n = Math.abs(days);
+    return `Expired ${when} — ${n} ${n === 1 ? "day" : "days"} ago.`;
+  }
+  if (days === 0) return `Expires today, ${when}.`;
+  return `Expires ${when} — in ${days} ${days === 1 ? "day" : "days"}.`;
+}
+
+/** The second line: who issued it and its number, when we have them. */
+function issuerLine(doc: DocumentItem): string | null {
+  const parts = [doc.issuer, doc.doc_number].filter(Boolean) as string[];
+  return parts.length ? parts.join(" · ") : null;
+}
+
+type CheckState = {
+  doc: DocumentItem;
+  number: string;
+  issuer: string;
+  day: string;
+  month: string;
+  year: string;
+};
+
+export default function DocumentsScreen() {
+  const route = useRoute();
+  const vehicleId = (route.params as { vehicleId?: string } | undefined)?.vehicleId;
+
+  const [docs, setDocs] = useState<DocumentItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [uploading, setUploading] = useState(false);
+  const [check, setCheck] = useState<CheckState | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  const load = useCallback(async () => {
+    setFailure(null);
+    try {
+      const rows = vehicleId ? await documents.forVehicle(vehicleId) : await documents.my();
+      setDocs(rows ?? []);
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 404) {
+        // Nothing filed yet is an empty glovebox, not a failure.
+        setDocs([]);
+      } else {
+        setFailure(
+          e instanceof Error && e.message
+            ? e.message
+            : "We could not open your glovebox just now."
+        );
+      }
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  }, [vehicleId]);
+
+  useFocusEffect(
+    useCallback(() => {
+      load();
+    }, [load])
+  );
+
+  const refresh = useCallback(() => {
+    setRefreshing(true);
+    load();
+  }, [load]);
+
+  const sections = useMemo(() => groupDocs(docs), [docs]);
+
+  /* ── open ─────────────────────────────────────────────────────────────── */
+
+  const openDoc = useCallback(async (doc: DocumentItem) => {
+    setBusyId(doc.id);
+    try {
+      const link = await documents.open(doc.id);
+      if (!link?.url) {
+        Alert.alert(
+          "Nothing to open yet",
+          "This paper is on your list, but no scan of it has been filed. Add a photo or a PDF and it will open from here."
+        );
+        return;
+      }
+      const opened = await Linking.openURL(link.url).then(
+        () => true,
+        () => false
+      );
+      if (!opened) {
+        Alert.alert(
+          "We could not open it",
+          "Your phone would not open the link. The link is only good for ten minutes, so try again from here rather than from an old one."
+        );
+        return;
+      }
+      if (!link.has_file) {
+        Alert.alert(
+          "This is a stand-in",
+          "No scan of your own paper is filed yet, so a placeholder opened instead. Add a photo or a PDF to replace it."
+        );
+      }
+    } catch (e: any) {
+      Alert.alert("We could not open it", e?.message ?? "Please try again in a moment.");
+    } finally {
+      setBusyId(null);
+    }
+  }, []);
+
+  /* ── renew ────────────────────────────────────────────────────────────── */
+
+  const renewDoc = useCallback(async (doc: DocumentItem) => {
+    setBusyId(doc.id);
+    try {
+      const r = await documents.renew(doc.id);
+      const lines = [
+        r.issuer ? `Issued by ${r.issuer}.` : null,
+        r.expiry_date
+          ? r.is_expired
+            ? `It ran out on ${fmtDate(r.expiry_date)}.`
+            : `It runs out on ${fmtDate(r.expiry_date)}.`
+          : null,
+        r.reminder_queued
+          ? "A reminder is already waiting to go out to you, so you will not need to remember this."
+          : "No reminder is queued for this one yet.",
+        "We will open the renewal page next.",
+      ].filter(Boolean) as string[];
+
+      Alert.alert(`Renew your ${fmtLabel(r.doc_type).toLowerCase()}`, lines.join("\n\n"), [
+        { text: "Not now", style: "cancel" },
+        {
+          text: "Open the page",
+          onPress: async () => {
+            const opened = await Linking.openURL(r.renewal_url).then(
+              () => true,
+              () => false
+            );
+            if (!opened) {
+              Alert.alert(
+                "We could not open the renewal page",
+                "Your phone would not open the link. You can search for the issuer's own site and renew there."
+              );
+            }
+          },
+        },
+      ]);
+    } catch (e: any) {
+      Alert.alert("We could not start the renewal", e?.message ?? "Please try again.");
+    } finally {
+      setBusyId(null);
+    }
+  }, []);
+
+  /* ── confirm what the scanner read ────────────────────────────────────── */
+
+  const openCheck = (doc: DocumentItem) => {
+    const [y, m, d] = (doc.expiry_date ?? "").split("-");
+    setCheck({
+      doc,
+      number: doc.doc_number ?? "",
+      issuer: doc.issuer ?? "",
+      day: d ?? "",
+      month: m ?? "",
+      year: y ?? "",
+    });
+  };
+
+  const saveCheck = async () => {
+    if (!check || saving) return;
+    const { doc, number, issuer, day, month, year } = check;
+
+    let expiry: string | undefined;
+    if (day || month || year) {
+      const d = Number(day);
+      const m = Number(month);
+      const y = Number(year);
+      if (!d || !m || !y || d > 31 || m > 12 || year.length !== 4) {
+        Alert.alert(
+          "Check the date",
+          "Please give the day, the month as a number from 1 to 12, and the four-digit year — for example 28, 7, 2027."
+        );
+        return;
+      }
+      expiry = `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+    }
+
+    setSaving(true);
+    try {
+      await documents.confirm(doc.id, {
+        ...(number.trim() ? { doc_number: number.trim() } : {}),
+        ...(issuer.trim() ? { issuer: issuer.trim() } : {}),
+        ...(expiry ? { expiry_date: expiry } : {}),
+      });
+      setCheck(null);
+      await load();
+      Alert.alert(
+        "Thank you",
+        "These details are confirmed by you now, so we will act on them rather than on what the scanner guessed."
+      );
+    } catch (e: any) {
+      Alert.alert("We could not save that", e?.message ?? "Please try again.");
+    } finally {
+      setSaving(false);
     }
   };
 
-  useEffect(() => {
-    vehicles.list().then((vs) => {
-      setVehicleList(vs);
-      if (vs.length > 0) {
-        setSelectedVehicle(vs[0].id);
-        load(vs[0].id);
-      } else {
-        setLoading(false);
-      }
-    });
-  }, []);
+  /* ── delete ───────────────────────────────────────────────────────────── */
 
-  const pickAndUpload = async () => {
-    if (!selectedVehicle) { Alert.alert("Select a vehicle first"); return; }
-    const result = await DocumentPicker.getDocumentAsync({ type: ["application/pdf", "image/*"] });
-    if (result.canceled || !result.assets?.[0]) return;
-    const file = result.assets[0];
+  const deleteDoc = (doc: DocumentItem) => {
+    const name = fmtLabel(doc.doc_type);
+    const extra = issuerLine(doc);
+    Alert.alert(
+      `Delete your ${name.toLowerCase()}?`,
+      [
+        extra ? `${name} — ${extra}` : name,
+        "This removes it from your glovebox and cannot be undone. Your dealer keeps their own record of the visit it came from.",
+      ].join("\n\n"),
+      [
+        { text: "Keep it", style: "cancel" },
+        {
+          text: "Delete",
+          style: "destructive",
+          onPress: async () => {
+            setBusyId(doc.id);
+            try {
+              await documents.delete(doc.id);
+              setDocs((prev) => prev.filter((d) => d.id !== doc.id));
+            } catch (e: any) {
+              Alert.alert("We could not delete it", e?.message ?? "Please try again.");
+            } finally {
+              setBusyId(null);
+            }
+          },
+        },
+      ]
+    );
+  };
+
+  /* ── add a paper ──────────────────────────────────────────────────────── */
+
+  /**
+   * The upload endpoint takes the file itself as multipart form data, which the
+   * JSON helpers in the API layer cannot carry, so this one call is made by
+   * hand with the same token the layer uses.
+   */
+  const addPaper = async () => {
+    if (uploading) return;
+    const picked = await DocumentPicker.getDocumentAsync({
+      type: ["application/pdf", "image/*"],
+    });
+    if (picked.canceled || !picked.assets?.[0]) return;
+    const file = picked.assets[0];
+
     setUploading(true);
     try {
       const token = await getOwnerToken();
-      const formData = new FormData();
-      formData.append("file", { uri: file.uri, name: file.name, type: file.mimeType || "application/octet-stream" } as any);
-      formData.append("doc_type", "other");
-      await fetch(`${API_URL}/api/v1/documents/vehicle/${selectedVehicle}/upload`, {
+      const body = new FormData();
+      body.append("file", {
+        uri: file.uri,
+        name: file.name,
+        type: file.mimeType || "application/octet-stream",
+      } as unknown as Blob);
+      body.append("doc_type", "other");
+      if (vehicleId) body.append("vehicle_id", vehicleId);
+
+      const path = vehicleId
+        ? `/api/v1/documents/vehicle/${vehicleId}/upload`
+        : "/api/v1/documents/upload";
+      const response = await fetch(`${API_URL}${path}`, {
         method: "POST",
-        headers: { Authorization: `Bearer ${token}` },
-        body: formData,
+        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+        body,
       });
-      load();
+      if (!response.ok) throw new Error(`The server would not take it (${response.status}).`);
+
+      await load();
+      Alert.alert(
+        "Added to your glovebox",
+        "We have read what we can off it. Have a look at the details and correct anything the scanner got wrong."
+      );
     } catch (e: any) {
-      Alert.alert("Upload failed", e.message);
+      Alert.alert("We could not add it", e?.message ?? "Please try again.");
     } finally {
       setUploading(false);
     }
   };
 
-  const deleteDoc = (doc: DocumentItem) => {
-    Alert.alert("Delete document", `Delete "${doc.file_name ?? doc.doc_type}"?`, [
-      { text: "Cancel", style: "cancel" },
-      {
-        text: "Delete", style: "destructive",
-        onPress: async () => {
-          await documents.delete(doc.id);
-          setDocs((prev) => prev.filter((d) => d.id !== doc.id));
-        },
-      },
-    ]);
+  /* ── rows ─────────────────────────────────────────────────────────────── */
+
+  const renderDoc = (doc: DocumentItem) => {
+    const expired = doc.is_expired || (doc.days_to_expiry ?? 0) < 0;
+    const soon = !expired && doc.days_to_expiry != null && doc.days_to_expiry <= 30;
+    const tone = expired ? colors.red : soon ? colors.amber : colors.teal;
+    const beingChecked =
+      doc.verified !== true &&
+      doc.ocr_confidence != null &&
+      doc.ocr_confidence < CONFIDENCE_FLOOR;
+    const busy = busyId === doc.id;
+    const name = fmtLabel(doc.doc_type);
+
+    return (
+      <Card key={doc.id} style={expired ? styles.cardExpired : undefined}>
+        <View style={styles.docHead}>
+          <View style={styles.docIcon}>
+            <Ionicons
+              name={(DOC_ICONS[doc.doc_type] ?? "document-outline") as any}
+              size={20}
+              color={tone}
+              accessibilityElementsHidden
+              importantForAccessibility="no"
+            />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.docName}>{name}</Text>
+            {issuerLine(doc) ? <Text style={styles.docSub}>{issuerLine(doc)}</Text> : null}
+            <Text style={[styles.docExpiry, { color: tone }]}>{expiryLine(doc)}</Text>
+          </View>
+          {busy ? <ActivityIndicator size="small" color={colors.teal} /> : null}
+        </View>
+
+        {/* Who has looked at what the scanner read. */}
+        <View style={styles.markerRow}>
+          <Ionicons
+            name={
+              doc.verified
+                ? "checkmark-circle"
+                : beingChecked
+                ? "time-outline"
+                : "help-circle-outline"
+            }
+            size={14}
+            color={doc.verified ? colors.green : beingChecked ? colors.amber : colors.textMuted}
+            accessibilityElementsHidden
+            importantForAccessibility="no"
+          />
+          <Text style={styles.markerText}>
+            {doc.verified
+              ? "You have confirmed these details."
+              : beingChecked
+              ? "A person is checking what the scanner read off this one."
+              : "Nobody has confirmed these details yet."}
+          </Text>
+        </View>
+
+        <View style={styles.actionRow}>
+          <TouchableOpacity
+            style={styles.action}
+            onPress={() => openDoc(doc)}
+            disabled={busy}
+            activeOpacity={0.8}
+            accessibilityRole="button"
+            accessibilityLabel={`Open your ${name.toLowerCase()}`}
+          >
+            <Ionicons name="open-outline" size={14} color={colors.teal} />
+            <Text style={styles.actionText}>Open</Text>
+          </TouchableOpacity>
+
+          {doc.expiry_date ? (
+            <TouchableOpacity
+              style={styles.action}
+              onPress={() => renewDoc(doc)}
+              disabled={busy}
+              activeOpacity={0.8}
+              accessibilityRole="button"
+              accessibilityLabel={`Renew your ${name.toLowerCase()}`}
+            >
+              <Ionicons name="refresh" size={14} color={colors.teal} />
+              <Text style={styles.actionText}>Renew</Text>
+            </TouchableOpacity>
+          ) : null}
+
+          <TouchableOpacity
+            style={styles.action}
+            onPress={() => openCheck(doc)}
+            disabled={busy}
+            activeOpacity={0.8}
+            accessibilityRole="button"
+            accessibilityLabel={`Check the details on your ${name.toLowerCase()}`}
+          >
+            <Ionicons name="create-outline" size={14} color={colors.teal} />
+            <Text style={styles.actionText}>Check the details</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[styles.action, styles.actionDanger]}
+            onPress={() => deleteDoc(doc)}
+            disabled={busy}
+            activeOpacity={0.8}
+            accessibilityRole="button"
+            accessibilityLabel={`Delete your ${name.toLowerCase()}`}
+          >
+            <Ionicons name="trash-outline" size={14} color={colors.red} />
+            <Text style={[styles.actionText, { color: colors.red }]}>Delete</Text>
+          </TouchableOpacity>
+        </View>
+      </Card>
+    );
   };
 
-  if (loading) return <Spinner />;
+  const header = (
+    <Header
+      title="Glovebox"
+      subtitle={vehicleId ? "This car's papers" : undefined}
+      right={
+        <TouchableOpacity
+          onPress={addPaper}
+          disabled={uploading}
+          accessibilityRole="button"
+          accessibilityLabel="Add a paper to your glovebox"
+          hitSlop={8}
+        >
+          {uploading ? (
+            <ActivityIndicator size="small" color={colors.teal} />
+          ) : (
+            <Ionicons name="add-circle-outline" size={24} color={colors.teal} />
+          )}
+        </TouchableOpacity>
+      }
+    />
+  );
+
+  if (loading) {
+    return (
+      <View style={styles.flex}>
+        {header}
+        <ServerBanner />
+        <View style={styles.centre}>
+          <ActivityIndicator size="large" color={colors.teal} />
+          <Text style={styles.centreText}>
+            Opening your glovebox. The demo server sleeps when nobody is using it, so the
+            first load can take about a minute.
+          </Text>
+        </View>
+      </View>
+    );
+  }
 
   return (
-    <View style={{ flex: 1, backgroundColor: colors.midnight }}>
-      <Header
-        title="Documents"
-        right={
-          <TouchableOpacity onPress={pickAndUpload} disabled={uploading}>
-            <Ionicons name={uploading ? "cloud-upload-outline" : "add-circle-outline"} size={24} color={colors.teal} />
-          </TouchableOpacity>
+    <View style={styles.flex}>
+      {header}
+      <ScrollView
+        contentContainerStyle={styles.container}
+        refreshControl={
+          <RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.teal} />
         }
-      />
+      >
+        <ServerBanner />
 
-      {/* Vehicle selector */}
-      {vehicleList.length > 1 && (
-        <View style={styles.vehicleBar}>
-          {vehicleList.map((v) => (
+        {failure ? (
+          <Card variant="danger">
+            <Text style={styles.sectionTitle}>We could not open your glovebox</Text>
+            <Text style={styles.bodyText}>{failure}</Text>
             <TouchableOpacity
-              key={v.id}
-              onPress={() => { setSelectedVehicle(v.id); load(v.id); }}
-              style={[styles.vehicleTab, selectedVehicle === v.id && styles.vehicleTabActive]}
+              style={styles.retryBtn}
+              onPress={refresh}
+              activeOpacity={0.8}
+              accessibilityRole="button"
+              accessibilityLabel="Try opening your glovebox again"
             >
-              <Text style={[styles.vehicleTabText, selectedVehicle === v.id && styles.vehicleTabTextActive]}>
-                {v.vehicle_model?.make} {v.vehicle_model?.model}
-              </Text>
+              <Ionicons name="refresh" size={15} color={colors.teal} />
+              <Text style={styles.retryText}>Try again</Text>
             </TouchableOpacity>
-          ))}
-        </View>
-      )}
+          </Card>
+        ) : null}
 
-      <FlatList
-        data={docs}
-        keyExtractor={(d) => d.id}
-        contentContainerStyle={styles.list}
-        renderItem={({ item }) => {
-          const isExpired = item.is_expired;
-          const expiringSoon =
-            !isExpired && item.days_to_expiry !== null && item.days_to_expiry <= 30;
-          return (
-            <Card style={[styles.docCard, isExpired && styles.docExpired]}>
-              <View style={styles.docRow}>
-                <View style={styles.docIcon}>
-                  <Ionicons name={(DOC_ICONS[item.doc_type] ?? "document-outline") as any} size={22} color={isExpired ? colors.red : colors.teal} />
-                </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.docName}>{item.file_name ?? "Document"}</Text>
-                  <Text
-                    style={[
-                      styles.docType,
-                      { color: isExpired ? colors.red : expiringSoon ? colors.amber : colors.textMuted },
-                    ]}
-                  >
-                    {item.doc_type.replace(/_/g, " ").toUpperCase()}
-                    {isExpired
-                      ? " · EXPIRED"
-                      : item.expiry_date
-                      ? ` · Expires ${new Date(item.expiry_date).toLocaleDateString("en-IN", {
-                          day: "numeric",
-                          month: "short",
-                          year: "numeric",
-                        })}${expiringSoon ? ` · ${item.days_to_expiry}d left` : ""}`
-                      : ""}
-                  </Text>
-                </View>
-                <TouchableOpacity onPress={() => deleteDoc(item)}>
-                  <Ionicons name="trash-outline" size={18} color={colors.textFaint} />
+        {!failure && docs.length === 0 ? (
+          <Card>
+            <Text style={styles.sectionTitle}>Your glovebox is empty</Text>
+            <Text style={styles.bodyText}>
+              This is where the car's papers live: insurance, registration, the pollution
+              certificate, the warranty card, your invoices. Keep them here and you can
+              show any of them at a check post without digging through the dashboard, and
+              we will tell you before one runs out instead of after.
+            </Text>
+            <TouchableOpacity
+              style={styles.retryBtn}
+              onPress={addPaper}
+              disabled={uploading}
+              activeOpacity={0.8}
+              accessibilityRole="button"
+              accessibilityLabel="Add your first paper"
+            >
+              <Ionicons name="add-circle-outline" size={15} color={colors.teal} />
+              <Text style={styles.retryText}>Add your first paper</Text>
+            </TouchableOpacity>
+          </Card>
+        ) : null}
+
+        {sections.map((section) => (
+          <View key={section.key} style={styles.section}>
+            <Text style={styles.sectionTitle}>{section.title}</Text>
+            <Text style={styles.sectionNote}>{section.note}</Text>
+            {section.docs.map(renderDoc)}
+          </View>
+        ))}
+      </ScrollView>
+
+      {/* The person-checks-the-scan loop. */}
+      <Modal
+        visible={check !== null}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setCheck(null)}
+      >
+        <Pressable style={styles.backdrop} onPress={() => setCheck(null)}>
+          <KeyboardAvoidingView
+            behavior={Platform.OS === "ios" ? "padding" : undefined}
+            style={styles.sheetWrap}
+          >
+            <Pressable style={styles.sheet} onPress={() => {}}>
+              <Text style={styles.sheetTitle}>
+                {check ? `Check your ${fmtLabel(check.doc.doc_type).toLowerCase()}` : ""}
+              </Text>
+              <Text style={styles.bodyText}>
+                We read these off the page. Correct anything that is wrong — what you
+                confirm here is what we act on.
+              </Text>
+
+              <Text style={styles.fieldLabel}>Number on the paper</Text>
+              <TextInput
+                value={check?.number ?? ""}
+                onChangeText={(v) => setCheck((c) => (c ? { ...c, number: v } : c))}
+                style={styles.input}
+                placeholder="As printed"
+                placeholderTextColor={colors.textFaint}
+                autoCapitalize="characters"
+                accessibilityLabel="The number printed on the paper"
+              />
+
+              <Text style={styles.fieldLabel}>Who issued it</Text>
+              <TextInput
+                value={check?.issuer ?? ""}
+                onChangeText={(v) => setCheck((c) => (c ? { ...c, issuer: v } : c))}
+                style={styles.input}
+                placeholder="The company or office"
+                placeholderTextColor={colors.textFaint}
+                accessibilityLabel="Who issued the paper"
+              />
+
+              <Text style={styles.fieldLabel}>The day it runs out</Text>
+              <View style={styles.dateRow}>
+                <TextInput
+                  value={check?.day ?? ""}
+                  onChangeText={(v) =>
+                    setCheck((c) => (c ? { ...c, day: v.replace(/\D/g, "").slice(0, 2) } : c))
+                  }
+                  style={[styles.input, styles.dateInput]}
+                  placeholder="28"
+                  placeholderTextColor={colors.textFaint}
+                  keyboardType="number-pad"
+                  accessibilityLabel="Day of the month it runs out"
+                />
+                <TextInput
+                  value={check?.month ?? ""}
+                  onChangeText={(v) =>
+                    setCheck((c) => (c ? { ...c, month: v.replace(/\D/g, "").slice(0, 2) } : c))
+                  }
+                  style={[styles.input, styles.dateInput]}
+                  placeholder="7"
+                  placeholderTextColor={colors.textFaint}
+                  keyboardType="number-pad"
+                  accessibilityLabel="Month it runs out, as a number"
+                />
+                <TextInput
+                  value={check?.year ?? ""}
+                  onChangeText={(v) =>
+                    setCheck((c) => (c ? { ...c, year: v.replace(/\D/g, "").slice(0, 4) } : c))
+                  }
+                  style={[styles.input, styles.dateInputYear]}
+                  placeholder="2027"
+                  placeholderTextColor={colors.textFaint}
+                  keyboardType="number-pad"
+                  accessibilityLabel="Year it runs out"
+                />
+              </View>
+              <Text style={styles.hint}>
+                Day, month as a number, then the year.
+                {check?.day && check?.month && check?.year
+                  ? ` That reads as ${check.day} ${
+                      MONTHS[Number(check.month) - 1] ?? "—"
+                    } ${check.year}.`
+                  : " Leave these blank if the paper has no expiry."}
+              </Text>
+
+              <View style={styles.sheetActions}>
+                <TouchableOpacity
+                  style={styles.sheetCancel}
+                  onPress={() => setCheck(null)}
+                  activeOpacity={0.8}
+                  accessibilityRole="button"
+                  accessibilityLabel="Leave it as it is"
+                >
+                  <Text style={styles.sheetCancelText}>Leave it</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.sheetSave}
+                  onPress={saveCheck}
+                  disabled={saving}
+                  activeOpacity={0.8}
+                  accessibilityRole="button"
+                  accessibilityLabel="Confirm these details"
+                >
+                  {saving ? (
+                    <ActivityIndicator size="small" color={colors.midnight} />
+                  ) : (
+                    <Text style={styles.sheetSaveText}>These are right</Text>
+                  )}
                 </TouchableOpacity>
               </View>
-            </Card>
-          );
-        }}
-        ListEmptyComponent={
-          <Card>
-            <Text style={{ color: colors.textMuted, textAlign: "center" }}>
-              No documents. Tap + to upload.
-            </Text>
-          </Card>
-        }
-      />
+            </Pressable>
+          </KeyboardAvoidingView>
+        </Pressable>
+      </Modal>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  list: { padding: spacing.md, paddingBottom: 40 },
-  vehicleBar: {
-    flexDirection: "row", paddingHorizontal: spacing.md, paddingVertical: spacing.sm,
-    borderBottomWidth: 1, borderBottomColor: "rgba(255,255,255,0.05)", gap: spacing.sm,
+  flex: { flex: 1, backgroundColor: colors.midnight },
+  container: { padding: spacing.md, paddingBottom: spacing.xl, gap: spacing.md },
+
+  centre: { flex: 1, alignItems: "center", justifyContent: "center", padding: spacing.lg, gap: spacing.md },
+  centreText: { ...typography.small, textAlign: "center", lineHeight: 18 },
+
+  section: { gap: spacing.sm },
+  sectionTitle: { ...typography.h3 },
+  sectionNote: { ...typography.caption, lineHeight: 15 },
+  bodyText: { ...typography.small, color: colors.text, marginTop: 4, lineHeight: 18 },
+
+  retryBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    marginTop: spacing.md,
+    paddingVertical: 11,
+    borderRadius: radius.md,
+    backgroundColor: `${colors.teal}18`,
+    borderWidth: 1,
+    borderColor: `${colors.teal}40`,
   },
-  vehicleTab: {
-    paddingHorizontal: 12, paddingVertical: 6,
-    borderRadius: radius.full,
-    backgroundColor: "rgba(255,255,255,0.05)",
-  },
-  vehicleTabActive: { backgroundColor: `${colors.teal}20`, borderWidth: 1, borderColor: `${colors.teal}40` },
-  vehicleTabText: { color: colors.textMuted, fontSize: 12 },
-  vehicleTabTextActive: { color: colors.teal, fontWeight: "600" },
-  docCard: { marginBottom: spacing.sm },
-  docExpired: { borderColor: `${colors.red}40` },
-  docRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
+  retryText: { color: colors.teal, fontWeight: "600", fontSize: 14 },
+
+  cardExpired: { borderColor: `${colors.red}55` },
+  docHead: { flexDirection: "row", alignItems: "flex-start", gap: spacing.sm },
   docIcon: {
-    width: 40, height: 40, borderRadius: radius.sm,
+    width: 38,
+    height: 38,
+    borderRadius: radius.sm,
     backgroundColor: "rgba(255,255,255,0.05)",
-    justifyContent: "center", alignItems: "center",
+    alignItems: "center",
+    justifyContent: "center",
   },
-  docName: { color: colors.text, fontSize: 13, fontWeight: "500" },
-  docType: { fontSize: 11, marginTop: 2, fontWeight: "500" },
+  docName: { ...typography.body, fontWeight: "700" },
+  docSub: { ...typography.caption, marginTop: 2 },
+  docExpiry: { ...typography.small, marginTop: 4, fontWeight: "600", lineHeight: 17 },
+
+  markerRow: { flexDirection: "row", alignItems: "center", gap: 6, marginTop: spacing.sm },
+  markerText: { ...typography.caption, flex: 1, lineHeight: 15 },
+
+  actionRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: spacing.sm,
+    marginTop: spacing.md,
+    paddingTop: spacing.sm,
+    borderTopWidth: 1,
+    borderTopColor: colors.cardBorder,
+  },
+  action: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: radius.full,
+    borderWidth: 1,
+    borderColor: `${colors.teal}40`,
+    backgroundColor: `${colors.teal}12`,
+  },
+  actionDanger: { borderColor: `${colors.red}40`, backgroundColor: `${colors.red}10` },
+  actionText: { color: colors.teal, fontSize: 12, fontWeight: "600" },
+
+  backdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.65)", justifyContent: "flex-end" },
+  sheetWrap: { width: "100%" },
+  sheet: {
+    backgroundColor: colors.navy,
+    borderTopLeftRadius: radius.xl,
+    borderTopRightRadius: radius.xl,
+    borderTopWidth: 1,
+    borderColor: colors.cardBorder,
+    padding: spacing.md,
+    paddingBottom: spacing.lg,
+  },
+  sheetTitle: { ...typography.h3 },
+  fieldLabel: { ...typography.caption, marginTop: spacing.md, marginBottom: 4 },
+  input: {
+    backgroundColor: "rgba(255,255,255,0.05)",
+    borderWidth: 1,
+    borderColor: colors.cardBorder,
+    borderRadius: radius.sm,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 10,
+    color: colors.text,
+    fontSize: 14,
+  },
+  dateRow: { flexDirection: "row", gap: spacing.sm },
+  dateInput: { width: 64, textAlign: "center" },
+  dateInputYear: { width: 86, textAlign: "center" },
+  hint: { ...typography.caption, marginTop: 6, lineHeight: 15 },
+
+  sheetActions: { flexDirection: "row", gap: spacing.sm, marginTop: spacing.lg },
+  sheetCancel: {
+    flex: 1,
+    paddingVertical: 13,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.cardBorder,
+    alignItems: "center",
+  },
+  sheetCancelText: { ...typography.body, color: colors.textMuted, fontWeight: "600" },
+  sheetSave: {
+    flex: 1,
+    paddingVertical: 13,
+    borderRadius: radius.md,
+    backgroundColor: colors.teal,
+    alignItems: "center",
+  },
+  sheetSaveText: { fontSize: 15, fontWeight: "700", color: colors.midnight },
 });

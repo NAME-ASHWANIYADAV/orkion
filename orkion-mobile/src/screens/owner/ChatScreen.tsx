@@ -1,283 +1,981 @@
-import React, { useEffect, useState, useRef } from "react";
+/**
+ * The owner's one thread with the dealer.
+ *
+ * What the audit found, and what this screen now does about it:
+ *
+ * - The thread was built from a newest-first list that the screen reversed, so
+ *   questions and answers drifted apart. The history endpoint answers oldest
+ *   first now, and this renders it in that order.
+ * - Answers quoted figures with nothing behind them. Every AI reply carries
+ *   `citations`, shown under the bubble, and "Why this answer?" reads back the
+ *   reason log the engine wrote — plain sentences only, never rule ids.
+ * - "Talk to a person" opened a complaint, which quietly paused the owner's
+ *   offers. It calls the hand-off endpoint now, which files a hand-off instead.
+ * - A staff reply never arrived unless the owner closed and reopened the app.
+ *   While a person holds the thread the screen polls for their reply, and stops
+ *   the moment the screen loses focus.
+ */
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  View, Text, StyleSheet, FlatList, TextInput, ScrollView, Alert,
-  TouchableOpacity, KeyboardAvoidingView, Platform, ActivityIndicator,
+  ActivityIndicator,
+  FlatList,
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { chat, cases } from "@/api";
-import type { ChatMessage } from "@/api";
+import { useFocusEffect, useNavigation } from "@react-navigation/native";
+import { ApiError, chat, privacy } from "@/api";
+import CitationRow, { citationsFromFacts } from "@/components/CitationRow";
+import type { Citation } from "@/components/CitationRow";
 import Header from "@/components/Header";
-import { colors, spacing, radius } from "@/theme";
+import ServerBanner from "@/components/ServerBanner";
+import { useI18n } from "@/i18n";
+import { fmtTime } from "@/lib/format";
+import { colors, radius, spacing, typography } from "@/theme";
 
-// Quick replies the owner can tap instead of typing. The last one hands the
-// thread to a person.
-const QUICK_REPLIES = [
+/* ------------------------------------------------------------------ shapes */
+
+/**
+ * The chat endpoints carry more than `src/api/index.ts` describes today — who
+ * holds the thread, the hand-off it opened, the citations behind an answer.
+ * These are the shapes the backend actually sends, read through a cast until
+ * the API layer catches up.
+ */
+interface HeldBy {
+  id: string;
+  name: string | null;
+}
+
+interface RawMessage {
+  id: string;
+  role: string;
+  content: string;
+  sender_name?: string | null;
+  decision_id?: string | null;
+  created_at?: string | null;
+}
+
+interface HistoryResponse {
+  conversation_id: string | null;
+  held: boolean;
+  held_by: HeldBy | null;
+  held_at: string | null;
+  messages: RawMessage[];
+}
+
+interface Handoff {
+  case_id: string;
+  case_type: string;
+  case_created: boolean;
+  task_id: string;
+  task_type: string;
+  assigned_role: string;
+  priority: string;
+  reason: string;
+  summary: string;
+}
+
+interface SendResponse {
+  conversation_id: string;
+  held: boolean;
+  held_by: HeldBy | null;
+  message_id: string | null;
+  reply: string | null;
+  reply_message_id: string | null;
+  decision_id: string | null;
+  citations?: Citation[] | null;
+  handed_off: boolean;
+  handoff: Handoff | null;
+  created_at: string | null;
+}
+
+interface HandoffResponse {
+  conversation_id: string;
+  reply: string | null;
+  reply_message_id: string | null;
+  decision_id: string | null;
+  handoff: Handoff | null;
+  created_at: string | null;
+}
+
+type Role = "owner" | "ai" | "staff";
+
+interface MessageRow {
+  id: string;
+  role: Role;
+  content: string;
+  senderName: string | null;
+  decisionId: string | null;
+  createdAt: string | null;
+  citations: Citation[];
+}
+
+/** An owner message that has left the composer but not yet reached the server. */
+interface OutboxRow {
+  id: string;
+  text: string;
+  status: "sending" | "failed";
+}
+
+interface WhySheet {
+  messageId: string;
+  loading: boolean;
+  error: string | null;
+  summary: string | null;
+  reasons: string[];
+}
+
+/* ----------------------------------------------------------------- helpers */
+
+const QUESTION_CHIPS = [
   "When is my next service?",
-  "What is still under warranty?",
-  "Book a service",
-  "Talk to a person",
+  "What's left on my warranty?",
+  "Any offers for me?",
 ];
 
+/** How often to look for an advisor's reply while a person holds the thread. */
+const POLL_MS = 8000;
+
+function toRole(role: string): Role {
+  if (role === "owner" || role === "user") return "owner";
+  if (role === "staff") return "staff";
+  return "ai";
+}
+
+function toRow(message: RawMessage, citations: Citation[] = []): MessageRow {
+  return {
+    id: message.id,
+    role: toRole(message.role),
+    content: message.content,
+    senderName: message.sender_name ?? null,
+    decisionId: message.decision_id ?? null,
+    createdAt: message.created_at ?? null,
+    citations,
+  };
+}
+
+/** "9:04 am" from an ISO stamp, and nothing at all when there is no stamp. */
+function timeOf(iso: string | null): string {
+  if (!iso || iso.length < 16) return "";
+  return fmtTime(iso.slice(11, 19), "");
+}
+
+/** Who is picking a hand-off up, in the words an owner would use. */
+function handoffWho(handoff: Handoff, heldBy: HeldBy | null): string {
+  if (heldBy?.name) return heldBy.name;
+  return handoff.assigned_role === "service_manager"
+    ? "A service manager"
+    : "A service advisor";
+}
+
+function handoffHow(handoff: Handoff): string {
+  const where =
+    handoff.task_type === "call" ? "They will call you" : "They will reply right here";
+  return `${where}, and they can already see your car's history and this chat — so you will not have to repeat yourself.`;
+}
+
+/* ------------------------------------------------------------------ screen */
+
 export default function ChatScreen() {
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const navigation = useNavigation<any>();
+  const { t } = useI18n();
+
+  const [rows, setRows] = useState<MessageRow[]>([]);
+  const [outbox, setOutbox] = useState<OutboxRow[]>([]);
+  const [handoff, setHandoff] = useState<Handoff | null>(null);
+  const [held, setHeld] = useState(false);
+  const [heldBy, setHeldBy] = useState<HeldBy | null>(null);
+
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(true);
-  const [sending, setSending] = useState(false);
-  const [handedOff, setHandedOff] = useState(false);
-  const flatRef = useRef<FlatList>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [askingForPerson, setAskingForPerson] = useState(false);
+  const [why, setWhy] = useState<WhySheet | null>(null);
+
+  const listRef = useRef<FlatList<MessageRow>>(null);
+  /** Polling reads these, so the interval is not re-armed on every keystroke. */
+  const heldRef = useRef(false);
+  const loadingRef = useRef(false);
 
   useEffect(() => {
-    chat.history()
-      .then((h) => setMessages(h.reverse()))
-      .catch(() => {})
-      .finally(() => setLoading(false));
+    heldRef.current = held;
+  }, [held]);
+
+  const scrollToEnd = useCallback(() => {
+    // A frame after the rows land, or the list measures its old height.
+    setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 60);
   }, []);
 
-  /** F10: put a person into this thread. The hand-off becomes a task the staff
-   *  console picks up, carrying the last thing the owner said as context. */
-  const handOffToPerson = async () => {
-    if (sending || handedOff) return;
-    const lastOwnerMessage = [...messages].reverse().find((m) => m.role === "user");
-    setSending(true);
+  /* -------------------------------------------------------------- loading */
+
+  const load = useCallback(async (mode: "first" | "quiet") => {
+    if (loadingRef.current) return;
+    loadingRef.current = true;
+    if (mode === "first") {
+      setLoading(true);
+      setError(null);
+    }
     try {
-      await cases.submit({
-        title: "Owner asked to talk to a person",
-        description: lastOwnerMessage
-          ? `Asked in chat. Their last message: "${lastOwnerMessage.content}"`
-          : "Asked in chat, with nothing said before it.",
-        priority: "high",
+      // Older builds of the server answered with a bare array.
+      const raw = (await chat.history()) as unknown as HistoryResponse | RawMessage[];
+      const payload: HistoryResponse = Array.isArray(raw)
+        ? { conversation_id: null, held: false, held_by: null, held_at: null, messages: raw }
+        : raw;
+
+      setHeld(Boolean(payload.held));
+      setHeldBy(payload.held_by ?? null);
+      setRows((previous) => {
+        // The thread endpoint does not carry citations, so the ones learned in
+        // this session are carried across the refresh instead of dropped.
+        const known = new Map(previous.map((row) => [row.id, row.citations]));
+        return (payload.messages ?? []).map((message) =>
+          toRow(message, known.get(message.id) ?? [])
+        );
       });
-      setHandedOff(true);
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `handoff-${Date.now()}`,
-          role: "assistant",
-          content:
-            "I have passed this to an advisor who already has your car's history, so you will not have to repeat yourself. They will reply here in this same thread.",
-          created_at: new Date().toISOString(),
-        },
-      ]);
-    } catch (e: any) {
-      Alert.alert("Could not reach an advisor", e.message);
+      setError(null);
+    } catch (e) {
+      // No thread yet is an empty screen, not a failure to shout about.
+      if (e instanceof ApiError && e.status === 404) {
+        setRows([]);
+        setError(null);
+      } else if (mode === "first") {
+        setError(e instanceof Error ? e.message : "We could not open your chat just now.");
+      }
     } finally {
-      setSending(false);
+      loadingRef.current = false;
+      if (mode === "first") setLoading(false);
     }
-  };
-
-  const onQuickReply = (text: string) => {
-    if (text === "Talk to a person") return handOffToPerson();
-    setInput(text);
-  };
-
-  const send = async () => {
-    const text = input.trim();
-    if (!text || sending) return;
-    setInput("");
-    const userMsg: ChatMessage = {
-      id: Date.now().toString(),
-      role: "user",
-      content: text,
-      created_at: new Date().toISOString(),
-    };
-    setMessages((prev) => [...prev, userMsg]);
-    setSending(true);
-    try {
-      const { reply } = await chat.send(text);
-      const assistantMsg: ChatMessage = {
-        id: (Date.now() + 1).toString(),
-        role: "assistant",
-        content: reply,
-        created_at: new Date().toISOString(),
-      };
-      setMessages((prev) => [...prev, assistantMsg]);
-    } catch {
-      setMessages((prev) => [...prev, {
-        id: (Date.now() + 1).toString(),
-        role: "assistant",
-        content: "Sorry, I couldn't reach the server. Please try again.",
-        created_at: new Date().toISOString(),
-      }]);
-    } finally {
-      setSending(false);
-    }
-  };
+  }, []);
 
   useEffect(() => {
-    if (messages.length > 0) {
-      setTimeout(() => flatRef.current?.scrollToEnd({ animated: true }), 100);
+    load("first").then(scrollToEnd);
+  }, [load, scrollToEnd]);
+
+  /** While a person has the thread, their reply should simply appear. */
+  useFocusEffect(
+    useCallback(() => {
+      const timer = setInterval(() => {
+        if (heldRef.current) load("quiet");
+      }, POLL_MS);
+      return () => clearInterval(timer);
+    }, [load])
+  );
+
+  /* -------------------------------------------------------------- sending */
+
+  const deliver = useCallback(
+    async (text: string, outboxId: string) => {
+      try {
+        const res = (await chat.send(text)) as unknown as SendResponse;
+        setOutbox((previous) => previous.filter((row) => row.id !== outboxId));
+
+        const confirmed: MessageRow[] = [
+          {
+            id: res.message_id ?? outboxId,
+            role: "owner",
+            content: text,
+            senderName: null,
+            decisionId: null,
+            createdAt: res.created_at ?? null,
+            citations: [],
+          },
+        ];
+        // A held thread comes back with no reply: a person is writing instead.
+        if (res.reply) {
+          confirmed.push({
+            id: res.reply_message_id ?? `${outboxId}-reply`,
+            role: "ai",
+            content: res.reply,
+            senderName: "ORKION",
+            decisionId: res.decision_id ?? null,
+            createdAt: res.created_at ?? null,
+            citations: res.citations ?? [],
+          });
+        }
+        setRows((previous) => [...previous, ...confirmed]);
+        setHeld(Boolean(res.held));
+        setHeldBy(res.held_by ?? null);
+        if (res.handed_off && res.handoff) setHandoff(res.handoff);
+        scrollToEnd();
+      } catch {
+        // The message is kept and marked, never dropped.
+        setOutbox((previous) =>
+          previous.map((row) =>
+            row.id === outboxId ? { ...row, status: "failed" as const } : row
+          )
+        );
+      }
+    },
+    [scrollToEnd]
+  );
+
+  const send = useCallback(
+    (text: string) => {
+      const body = text.trim();
+      if (!body) return;
+      const id = `local-${Date.now()}-${Math.round(Math.random() * 1000)}`;
+      setOutbox((previous) => [...previous, { id, text: body, status: "sending" }]);
+      setNotice(null);
+      scrollToEnd();
+      deliver(body, id);
+    },
+    [deliver, scrollToEnd]
+  );
+
+  const retry = useCallback(
+    (row: OutboxRow) => {
+      setOutbox((previous) =>
+        previous.map((item) =>
+          item.id === row.id ? { ...item, status: "sending" as const } : item
+        )
+      );
+      deliver(row.text, row.id);
+    },
+    [deliver]
+  );
+
+  const onSendPress = useCallback(() => {
+    const body = input.trim();
+    if (!body) return;
+    setInput("");
+    send(body);
+  }, [input, send]);
+
+  /* ------------------------------------------------------ talk to a person */
+
+  const askForPerson = useCallback(async () => {
+    if (askingForPerson) return;
+    setAskingForPerson(true);
+    setNotice(null);
+    try {
+      const res = (await chat.handOff(
+        "The owner asked to speak to a person from the chat."
+      )) as unknown as HandoffResponse;
+      const reply = res.reply;
+      if (reply) {
+        setRows((previous) => [
+          ...previous,
+          {
+            id: res.reply_message_id ?? `handoff-${Date.now()}`,
+            role: "ai",
+            content: reply,
+            senderName: "ORKION",
+            decisionId: res.decision_id ?? null,
+            createdAt: res.created_at ?? null,
+            citations: [],
+          },
+        ]);
+      }
+      if (res.handoff) setHandoff(res.handoff);
+      scrollToEnd();
+    } catch (e) {
+      setNotice(
+        e instanceof Error
+          ? e.message
+          : "We could not reach an advisor just now. Please try again."
+      );
+    } finally {
+      setAskingForPerson(false);
     }
-  }, [messages]);
+  }, [askingForPerson, scrollToEnd]);
+
+  /* ------------------------------------------------------ why this answer? */
+
+  const openWhy = useCallback(async (row: MessageRow) => {
+    if (!row.decisionId) return;
+    setWhy({ messageId: row.id, loading: true, error: null, summary: null, reasons: [] });
+    try {
+      const detail = await privacy.why(row.decisionId);
+      setWhy({
+        messageId: row.id,
+        loading: false,
+        error: null,
+        summary: detail.summary ?? null,
+        reasons: detail.reasons ?? [],
+      });
+      // The reason log also holds the citations, so the sources come back even
+      // for answers that arrived before the app was last closed.
+      const recovered = citationsFromFacts(detail.facts);
+      if (recovered.length > 0) {
+        setRows((previous) =>
+          previous.map((item) =>
+            item.id === row.id && item.citations.length === 0
+              ? { ...item, citations: recovered }
+              : item
+          )
+        );
+      }
+    } catch {
+      setWhy({
+        messageId: row.id,
+        loading: false,
+        error: "We could not read the reason just now.",
+        summary: null,
+        reasons: [],
+      });
+    }
+  }, []);
+
+  /* --------------------------------------------------------------- render */
+
+  const heldTitle = heldBy?.name ? `${heldBy.name} is on this chat` : t("chat.advisorHere");
+  const whyRow = rows.find((item) => item.id === why?.messageId) ?? null;
+
+  const listEmpty = useMemo(() => {
+    if (loading || error) return null;
+    return (
+      <View style={styles.empty}>
+        <Ionicons name="chatbubble-ellipses-outline" size={38} color={colors.textFaint} />
+        <Text style={styles.emptyTitle}>Ask about your car</Text>
+        <Text style={styles.emptyBody}>
+          Your service dates, what the warranty still covers, your last bill — and a
+          person whenever you would rather speak to one.
+        </Text>
+      </View>
+    );
+  }, [loading, error]);
+
+  const renderMessage = ({ item }: { item: MessageRow }) => {
+    const mine = item.role === "owner";
+    const fromPerson = item.role === "staff";
+    const stamp = timeOf(item.createdAt);
+
+    return (
+      <View style={[styles.messageWrap, mine ? styles.alignEnd : styles.alignStart]}>
+        {fromPerson ? (
+          <Text style={styles.senderName}>
+            {item.senderName ?? "Your advisor"} · from your dealer
+          </Text>
+        ) : null}
+
+        <View style={styles.bubbleRow}>
+          {item.role === "ai" ? (
+            <View style={styles.aiAvatar}>
+              <Text style={styles.aiAvatarText}>AI</Text>
+            </View>
+          ) : null}
+          {fromPerson ? (
+            <View style={styles.personAvatar}>
+              <Ionicons name="person" size={12} color={colors.amber} />
+            </View>
+          ) : null}
+          <View
+            style={[
+              styles.bubble,
+              mine ? styles.bubbleMine : fromPerson ? styles.bubblePerson : styles.bubbleAi,
+            ]}
+          >
+            <Text style={[styles.bubbleText, mine && styles.bubbleTextMine]}>
+              {item.content}
+            </Text>
+            {stamp ? <Text style={[styles.stamp, mine && styles.stampMine]}>{stamp}</Text> : null}
+          </View>
+        </View>
+
+        {mine ? null : (
+          <View style={styles.underBubble}>
+            <CitationRow citations={item.citations} />
+            {item.decisionId ? (
+              <TouchableOpacity
+                onPress={() => openWhy(item)}
+                style={styles.whyButton}
+                accessibilityRole="button"
+                accessibilityLabel="Why this answer?"
+                hitSlop={8}
+              >
+                <Ionicons name="help-circle-outline" size={13} color={colors.textMuted} />
+                <Text style={styles.whyText}>Why this answer?</Text>
+              </TouchableOpacity>
+            ) : null}
+          </View>
+        )}
+      </View>
+    );
+  };
+
+  const footer = (
+    <View>
+      {handoff ? (
+        <View style={styles.handoffCard}>
+          <View style={styles.handoffHead}>
+            <Ionicons name="person-circle-outline" size={18} color={colors.amber} />
+            <Text style={styles.handoffTitle}>
+              {handoffWho(handoff, heldBy)} is picking this up
+            </Text>
+          </View>
+          <Text style={styles.handoffBody}>{handoffHow(handoff)}</Text>
+          <TouchableOpacity
+            onPress={() => navigation.navigate("CaseDetail", { caseId: handoff.case_id })}
+            style={styles.handoffButton}
+            accessibilityRole="button"
+            accessibilityLabel="Open the case this chat opened"
+          >
+            <Text style={styles.handoffButtonText}>Open the case</Text>
+            <Ionicons name="arrow-forward" size={14} color={colors.amber} />
+          </TouchableOpacity>
+        </View>
+      ) : null}
+
+      {outbox.map((row) => (
+        <View key={row.id} style={[styles.messageWrap, styles.alignEnd]}>
+          <View style={styles.bubbleRow}>
+            <View
+              style={[
+                styles.bubble,
+                styles.bubbleMine,
+                row.status === "failed" && styles.bubbleFailed,
+              ]}
+            >
+              <Text style={[styles.bubbleText, styles.bubbleTextMine]}>{row.text}</Text>
+              <Text style={[styles.stamp, styles.stampMine]}>
+                {row.status === "failed" ? "Not sent" : "sending…"}
+              </Text>
+            </View>
+          </View>
+          {row.status === "failed" ? (
+            <TouchableOpacity
+              onPress={() => retry(row)}
+              style={styles.retryRow}
+              accessibilityRole="button"
+              accessibilityLabel="Send this message again"
+            >
+              <Ionicons name="refresh" size={12} color={colors.red} />
+              <Text style={styles.retryRowText}>Tap to send again</Text>
+            </TouchableOpacity>
+          ) : null}
+        </View>
+      ))}
+    </View>
+  );
 
   return (
     <KeyboardAvoidingView
-      style={{ flex: 1, backgroundColor: colors.midnight }}
-      behavior={Platform.OS === "ios" ? "padding" : "height"}
-      keyboardVerticalOffset={0}
+      style={styles.screen}
+      behavior={Platform.OS === "ios" ? "padding" : undefined}
     >
-      <Header title="ORKION Assistant" subtitle="AI-powered ownership help" />
+      <Header
+        title="ORKION"
+        subtitle="Your car, your dealer, one chat"
+        showBack={false}
+        right={
+          <TouchableOpacity
+            onPress={askForPerson}
+            disabled={askingForPerson}
+            accessibilityRole="button"
+            accessibilityLabel={t("chat.person")}
+            hitSlop={8}
+          >
+            <Ionicons
+              name="person-circle-outline"
+              size={24}
+              color={askingForPerson ? colors.textFaint : colors.amber}
+            />
+          </TouchableOpacity>
+        }
+      />
+      <ServerBanner />
+
       {loading ? (
-        <View style={styles.loadingWrap}>
+        <View style={styles.centre}>
           <ActivityIndicator color={colors.teal} />
+          <Text style={styles.centreText}>Opening your chat</Text>
+        </View>
+      ) : error ? (
+        <View style={styles.centre}>
+          <Ionicons name="cloud-offline-outline" size={34} color={colors.textFaint} />
+          <Text style={styles.centreText}>{error}</Text>
+          <TouchableOpacity
+            onPress={() => load("first").then(scrollToEnd)}
+            style={styles.retryButton}
+            accessibilityRole="button"
+            accessibilityLabel="Try opening the chat again"
+          >
+            <Text style={styles.retryButtonText}>Try again</Text>
+          </TouchableOpacity>
         </View>
       ) : (
         <FlatList
-          ref={flatRef}
-          data={messages}
-          keyExtractor={(m) => m.id}
+          ref={listRef}
+          data={rows}
+          keyExtractor={(row) => row.id}
+          renderItem={renderMessage}
+          ListEmptyComponent={listEmpty}
+          ListFooterComponent={footer}
           contentContainerStyle={styles.list}
-          renderItem={({ item }) => (
-            <View style={[styles.bubble, item.role === "user" ? styles.userBubble : styles.aiBubble]}>
-              {item.role === "assistant" && (
-                <View style={styles.aiAvatar}>
-                  <Text style={{ color: colors.teal, fontSize: 10, fontWeight: "700" }}>AI</Text>
-                </View>
-              )}
-              <View style={[styles.bubbleInner, item.role === "user" ? styles.userInner : styles.aiInner]}>
-                <Text style={[styles.bubbleText, item.role === "user" && styles.userText]}>
-                  {item.content}
-                </Text>
-              </View>
-            </View>
-          )}
-          ListEmptyComponent={
-            <View style={styles.emptyWrap}>
-              <Ionicons name="chatbubble-ellipses-outline" size={40} color={colors.textFaint} />
-              <Text style={styles.emptyText}>Ask me anything about your vehicle</Text>
-            </View>
-          }
+          keyboardShouldPersistTaps="handled"
+          onContentSizeChange={() => listRef.current?.scrollToEnd({ animated: false })}
         />
       )}
 
-      {/* Quick replies */}
+      {held ? (
+        <View style={styles.heldBanner}>
+          <Ionicons name="person" size={14} color={colors.amber} />
+          <View style={styles.heldBody}>
+            <Text style={styles.heldTitle}>{heldTitle}</Text>
+            <Text style={styles.heldText}>
+              Write as you normally would — they are reading it. ORKION is standing by
+              and will not answer over them.
+            </Text>
+          </View>
+        </View>
+      ) : null}
+
+      {notice ? (
+        <View style={styles.noticeBanner}>
+          <Ionicons name="alert-circle-outline" size={14} color={colors.red} />
+          <Text style={styles.noticeText}>{notice}</Text>
+        </View>
+      ) : null}
+
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
-        contentContainerStyle={styles.quickRow}
+        contentContainerStyle={styles.chipRow}
         keyboardShouldPersistTaps="handled"
       >
-        {QUICK_REPLIES.map((q) => {
-          const isHandoff = q === "Talk to a person";
-          const disabled = isHandoff && handedOff;
-          return (
-            <TouchableOpacity
-              key={q}
-              onPress={() => onQuickReply(q)}
-              disabled={disabled || sending}
-              style={[
-                styles.quickChip,
-                isHandoff && styles.quickChipPerson,
-                disabled && styles.quickChipDone,
-              ]}
-            >
-              {isHandoff ? (
-                <Ionicons
-                  name={disabled ? "checkmark" : "person-outline"}
-                  size={12}
-                  color={disabled ? colors.textFaint : colors.amber}
-                />
-              ) : null}
-              <Text
-                style={[
-                  styles.quickText,
-                  isHandoff && { color: disabled ? colors.textFaint : colors.amber },
-                ]}
-              >
-                {disabled ? "An advisor is joining" : q}
-              </Text>
-            </TouchableOpacity>
-          );
-        })}
+        {QUESTION_CHIPS.map((question) => (
+          <TouchableOpacity
+            key={question}
+            onPress={() => send(question)}
+            style={styles.chip}
+            accessibilityRole="button"
+            accessibilityLabel={question}
+          >
+            <Text style={styles.chipText}>{question}</Text>
+          </TouchableOpacity>
+        ))}
+        <TouchableOpacity
+          onPress={askForPerson}
+          disabled={askingForPerson}
+          style={[styles.chip, styles.chipPerson]}
+          accessibilityRole="button"
+          accessibilityLabel={t("chat.person")}
+        >
+          {askingForPerson ? (
+            <ActivityIndicator size="small" color={colors.amber} />
+          ) : (
+            <Ionicons name="person-outline" size={12} color={colors.amber} />
+          )}
+          <Text style={[styles.chipText, styles.chipTextPerson]}>{t("chat.person")}</Text>
+        </TouchableOpacity>
       </ScrollView>
 
-      {/* Input */}
-      <View style={styles.inputRow}>
+      <View style={styles.composer}>
         <TextInput
           style={styles.input}
           value={input}
           onChangeText={setInput}
-          placeholder="Ask about your vehicle…"
+          placeholder={t("chat.placeholder")}
           placeholderTextColor={colors.textFaint}
           multiline
           returnKeyType="send"
-          onSubmitEditing={send}
+          onSubmitEditing={onSendPress}
           blurOnSubmit={false}
+          accessibilityLabel="Write a message"
         />
-        <TouchableOpacity onPress={send} disabled={!input.trim() || sending} style={styles.sendBtn}>
-          {sending ? (
-            <ActivityIndicator size="small" color={colors.teal} />
-          ) : (
-            <Ionicons name="send" size={20} color={input.trim() ? colors.teal : colors.textFaint} />
-          )}
+        <TouchableOpacity
+          onPress={onSendPress}
+          disabled={!input.trim()}
+          style={styles.sendButton}
+          accessibilityRole="button"
+          accessibilityLabel="Send"
+        >
+          <Ionicons name="send" size={20} color={input.trim() ? colors.teal : colors.textFaint} />
         </TouchableOpacity>
       </View>
+
+      {/* Why this answer? — the plain sentences the engine logged, nothing else. */}
+      <Modal
+        visible={why !== null}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setWhy(null)}
+      >
+        <Pressable
+          style={styles.backdrop}
+          onPress={() => setWhy(null)}
+          accessibilityRole="button"
+          accessibilityLabel="Close"
+        >
+          <Pressable style={styles.sheet} onPress={() => {}}>
+            <View style={styles.sheetHead}>
+              <Text style={styles.sheetTitle}>Why this answer?</Text>
+              <TouchableOpacity
+                onPress={() => setWhy(null)}
+                hitSlop={10}
+                accessibilityRole="button"
+                accessibilityLabel="Close"
+              >
+                <Ionicons name="close" size={20} color={colors.textMuted} />
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView contentContainerStyle={styles.sheetBody}>
+              {why?.loading ? (
+                <View style={styles.sheetLoading}>
+                  <ActivityIndicator color={colors.teal} />
+                  <Text style={styles.centreText}>Reading what we wrote down</Text>
+                </View>
+              ) : null}
+
+              {why?.error ? (
+                <>
+                  <Text style={styles.sheetNote}>{why.error}</Text>
+                  <TouchableOpacity
+                    onPress={() => {
+                      if (whyRow) openWhy(whyRow);
+                    }}
+                    style={styles.retryButton}
+                    accessibilityRole="button"
+                    accessibilityLabel="Try again"
+                  >
+                    <Text style={styles.retryButtonText}>Try again</Text>
+                  </TouchableOpacity>
+                </>
+              ) : null}
+
+              {why?.summary ? <Text style={styles.sheetSummary}>{why.summary}</Text> : null}
+
+              {(why?.reasons ?? []).map((line, index) => (
+                <View key={`${index}-${line}`} style={styles.reasonRow}>
+                  <Text style={styles.reasonBullet}>•</Text>
+                  <Text style={styles.reasonText}>{line}</Text>
+                </View>
+              ))}
+
+              {why && !why.loading && !why.error && why.reasons.length === 0 ? (
+                <Text style={styles.sheetNote}>
+                  This one came straight from your car's own records, with no rule
+                  behind it to explain.
+                </Text>
+              ) : null}
+
+              <CitationRow citations={whyRow?.citations} heading="The figures behind it" />
+            </ScrollView>
+          </Pressable>
+        </Pressable>
+      </Modal>
     </KeyboardAvoidingView>
   );
 }
 
 const styles = StyleSheet.create({
-  loadingWrap: { flex: 1, justifyContent: "center", alignItems: "center" },
-  list: { padding: spacing.md, paddingBottom: 8 },
-  bubble: { flexDirection: "row", marginBottom: spacing.sm, alignItems: "flex-end" },
-  userBubble: { justifyContent: "flex-end" },
-  aiBubble: { justifyContent: "flex-start" },
+  screen: { flex: 1, backgroundColor: colors.midnight },
+  centre: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: spacing.sm,
+    padding: spacing.lg,
+  },
+  centreText: { ...typography.small, textAlign: "center" },
+  list: { padding: spacing.md, paddingBottom: spacing.sm, flexGrow: 1 },
+
+  empty: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: spacing.sm,
+    paddingTop: 60,
+  },
+  emptyTitle: { ...typography.h3 },
+  emptyBody: { ...typography.small, textAlign: "center", lineHeight: 18, maxWidth: 280 },
+
+  messageWrap: { marginBottom: spacing.md, maxWidth: "88%" },
+  alignEnd: { alignSelf: "flex-end", alignItems: "flex-end" },
+  alignStart: { alignSelf: "flex-start", alignItems: "flex-start" },
+  senderName: { ...typography.caption, color: colors.amber, marginBottom: 3, marginLeft: 34 },
+  bubbleRow: { flexDirection: "row", alignItems: "flex-end", gap: 6 },
+
   aiAvatar: {
-    width: 28, height: 28, borderRadius: 14,
+    width: 28,
+    height: 28,
+    borderRadius: 14,
     backgroundColor: `${colors.teal}20`,
-    borderWidth: 1, borderColor: `${colors.teal}40`,
-    justifyContent: "center", alignItems: "center",
-    marginRight: 6, marginBottom: 2,
+    borderWidth: 1,
+    borderColor: `${colors.teal}40`,
+    alignItems: "center",
+    justifyContent: "center",
   },
-  bubbleInner: {
-    maxWidth: "75%", borderRadius: radius.lg, padding: 12,
+  aiAvatarText: { color: colors.teal, fontSize: 10, fontWeight: "700" },
+  personAvatar: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: `${colors.amber}20`,
+    borderWidth: 1,
+    borderColor: `${colors.amber}40`,
+    alignItems: "center",
+    justifyContent: "center",
   },
-  userInner: { backgroundColor: colors.teal, borderBottomRightRadius: 4 },
-  aiInner: {
+
+  bubble: { flexShrink: 1, borderRadius: radius.lg, paddingHorizontal: 12, paddingVertical: 10 },
+  bubbleMine: { backgroundColor: colors.teal, borderBottomRightRadius: 4 },
+  bubbleAi: {
     backgroundColor: colors.card,
     borderWidth: 1,
     borderColor: colors.cardBorder,
     borderBottomLeftRadius: 4,
   },
-  bubbleText: { color: colors.text, fontSize: 14, lineHeight: 20 },
-  userText: { color: "#000", fontWeight: "500" },
-  emptyWrap: { flex: 1, alignItems: "center", justifyContent: "center", paddingTop: 80, gap: spacing.sm },
-  emptyText: { color: colors.textMuted, fontSize: 14, textAlign: "center" },
-  quickRow: { paddingHorizontal: spacing.md, paddingVertical: spacing.sm, gap: 7 },
-  quickChip: {
+  bubblePerson: {
+    backgroundColor: `${colors.amber}12`,
+    borderWidth: 1,
+    borderColor: `${colors.amber}45`,
+    borderBottomLeftRadius: 4,
+  },
+  bubbleFailed: { opacity: 0.55 },
+  bubbleText: { ...typography.body, lineHeight: 20 },
+  bubbleTextMine: { color: "#000", fontWeight: "500" },
+  stamp: { ...typography.caption, marginTop: 3 },
+  stampMine: { color: "rgba(0,0,0,0.45)" },
+
+  underBubble: { marginLeft: 34, gap: 4, alignSelf: "stretch" },
+  whyButton: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    alignSelf: "flex-start",
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: radius.full,
+    borderWidth: 1,
+    borderColor: colors.cardBorder,
+    backgroundColor: "rgba(255,255,255,0.03)",
+  },
+  whyText: { ...typography.caption, color: colors.textMuted },
+
+  retryRow: { flexDirection: "row", alignItems: "center", gap: 4, marginTop: 4 },
+  retryRowText: { ...typography.caption, color: colors.red },
+  retryButton: {
+    marginTop: spacing.sm,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: `${colors.teal}40`,
+    backgroundColor: `${colors.teal}15`,
+    alignSelf: "center",
+  },
+  retryButtonText: { ...typography.body, color: colors.teal, fontWeight: "600" },
+
+  handoffCard: {
+    marginBottom: spacing.md,
+    padding: spacing.md,
+    gap: 6,
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    borderColor: `${colors.amber}45`,
+    backgroundColor: `${colors.amber}10`,
+  },
+  handoffHead: { flexDirection: "row", alignItems: "center", gap: 6 },
+  handoffTitle: { ...typography.h3, flex: 1, fontSize: 14 },
+  handoffBody: { ...typography.small, lineHeight: 18 },
+  handoffButton: { flexDirection: "row", alignItems: "center", gap: 5, marginTop: 2 },
+  handoffButtonText: { ...typography.body, color: colors.amber, fontWeight: "600" },
+
+  heldBanner: {
+    flexDirection: "row",
+    gap: spacing.sm,
+    alignItems: "flex-start",
+    marginHorizontal: spacing.md,
+    marginBottom: spacing.sm,
+    padding: spacing.sm,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: `${colors.amber}45`,
+    backgroundColor: `${colors.amber}12`,
+  },
+  heldBody: { flex: 1 },
+  heldTitle: { ...typography.body, fontWeight: "600" },
+  heldText: { ...typography.caption, lineHeight: 15, marginTop: 1 },
+
+  noticeBanner: {
+    flexDirection: "row",
+    gap: spacing.sm,
+    alignItems: "center",
+    marginHorizontal: spacing.md,
+    marginBottom: spacing.sm,
+    padding: spacing.sm,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: `${colors.red}40`,
+    backgroundColor: `${colors.red}12`,
+  },
+  noticeText: { ...typography.small, flex: 1 },
+
+  chipRow: { paddingHorizontal: spacing.md, paddingVertical: spacing.sm, gap: 7 },
+  chip: {
     flexDirection: "row",
     alignItems: "center",
     gap: 4,
     paddingHorizontal: 12,
     paddingVertical: 7,
     borderRadius: radius.full,
-    backgroundColor: "rgba(255,255,255,0.05)",
     borderWidth: 1,
     borderColor: colors.cardBorder,
+    backgroundColor: "rgba(255,255,255,0.05)",
   },
-  quickChipPerson: { borderColor: `${colors.amber}45`, backgroundColor: `${colors.amber}12` },
-  quickChipDone: { borderColor: colors.cardBorder, backgroundColor: "rgba(255,255,255,0.03)" },
-  quickText: { color: colors.textMuted, fontSize: 12 },
-  inputRow: {
+  chipPerson: { borderColor: `${colors.amber}45`, backgroundColor: `${colors.amber}12` },
+  chipText: { ...typography.small, color: colors.textMuted },
+  chipTextPerson: { color: colors.amber },
+
+  composer: {
     flexDirection: "row",
     alignItems: "flex-end",
+    gap: spacing.sm,
     padding: spacing.sm,
     paddingBottom: Platform.OS === "ios" ? 24 : spacing.sm,
     backgroundColor: colors.navBg,
     borderTopWidth: 1,
     borderTopColor: "rgba(255,255,255,0.05)",
-    gap: spacing.sm,
   },
   input: {
     flex: 1,
-    backgroundColor: "rgba(255,255,255,0.06)",
+    maxHeight: 100,
+    borderRadius: radius.full,
     borderWidth: 1,
     borderColor: colors.cardBorder,
-    borderRadius: radius.full,
+    backgroundColor: "rgba(255,255,255,0.06)",
     paddingHorizontal: 16,
     paddingVertical: 10,
     color: colors.text,
     fontSize: 14,
-    maxHeight: 100,
   },
-  sendBtn: { width: 40, height: 40, justifyContent: "center", alignItems: "center" },
+  sendButton: { width: 40, height: 40, alignItems: "center", justifyContent: "center" },
+
+  backdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.65)", justifyContent: "flex-end" },
+  sheet: {
+    backgroundColor: colors.navy,
+    borderTopLeftRadius: radius.xl,
+    borderTopRightRadius: radius.xl,
+    borderTopWidth: 1,
+    borderColor: colors.cardBorder,
+    maxHeight: "80%",
+    paddingBottom: spacing.lg,
+  },
+  sheetHead: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    padding: spacing.md,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.cardBorder,
+  },
+  sheetTitle: { ...typography.h3, flex: 1 },
+  sheetBody: { padding: spacing.md, gap: spacing.sm },
+  sheetLoading: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
+  sheetSummary: { ...typography.body, lineHeight: 20 },
+  sheetNote: { ...typography.small, lineHeight: 18 },
+  reasonRow: { flexDirection: "row", gap: spacing.sm },
+  reasonBullet: { ...typography.body, color: colors.teal },
+  reasonText: { ...typography.body, flex: 1, lineHeight: 20 },
 });

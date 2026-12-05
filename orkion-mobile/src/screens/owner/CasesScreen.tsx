@@ -1,216 +1,499 @@
-import React, { useEffect, useState } from "react";
+/**
+ * The owner's cases: what they have raised, and where each one has got to.
+ *
+ * What the audit found, and what this screen now does about it:
+ *
+ * - Rows printed the raw status ("in_progress") and a priority enum, which mean
+ *   nothing to an owner. Every case now reads in plain words, and the priority
+ *   chips are gone: the dealer sets urgency, not the person waiting.
+ * - Raising a complaint said nothing about what would happen next. The backend
+ *   really does page a service manager and book a 48-hour chaser, so the
+ *   confirmation says exactly that.
+ * - There was no way into a case, so its history was invisible. Each row opens
+ *   the case.
+ */
+import React, { useCallback, useState } from "react";
 import {
-  View, Text, StyleSheet, ScrollView, TextInput,
-  TouchableOpacity, Alert, Modal,
+  ActivityIndicator,
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { cases } from "@/api";
-import type { CaseItem } from "@/api";
+import { useFocusEffect, useNavigation } from "@react-navigation/native";
+import { ApiError, cases, vehicles } from "@/api";
+import type { CaseItem, Vehicle } from "@/api";
+import Button from "@/components/Button";
 import Card from "@/components/Card";
 import Header from "@/components/Header";
-import Button from "@/components/Button";
-import Spinner from "@/components/Spinner";
-import { colors, spacing, radius } from "@/theme";
+import ServerBanner from "@/components/ServerBanner";
+import { fmtRelative } from "@/lib/format";
+import { colors, radius, spacing, typography } from "@/theme";
 
-const STATUS_COLORS: Record<string, string> = {
-  open: colors.red,
-  in_progress: colors.yellow,
+/** The four states a case can be in, as a person would say them. */
+const STATUS_WORDS: Record<string, string> = {
+  open: "Open",
+  in_progress: "Being looked at",
+  resolved: "Fixed, waiting on you",
+  closed: "Closed",
+};
+
+const STATUS_COLOURS: Record<string, string> = {
+  open: colors.orange,
+  in_progress: colors.blue,
   resolved: colors.teal,
   closed: colors.textMuted,
 };
 
-const PRIORITY_COLORS: Record<string, string> = {
-  low: colors.textMuted,
-  normal: colors.blue,
-  high: colors.orange,
-  urgent: colors.red,
+const TYPE_WORDS: Record<string, string> = {
+  complaint: "Complaint",
+  handoff: "You asked for a person",
+  question: "Question",
 };
 
-const TEMPLATES = [
-  "Service appointment was delayed significantly",
-  "Vehicle noise — rattling sound from front suspension",
-  "Dashboard warning light not explained",
-  "Billing discrepancy on last invoice",
-];
+/**
+ * The create endpoint takes a vehicle; `cases.submit` in the typed API layer
+ * does not describe that field yet, so the body is built here and passed whole.
+ */
+interface NewCaseBody {
+  title: string;
+  description?: string;
+  priority?: string;
+  case_type?: string;
+  vehicle_id?: string;
+}
+
+function vehicleLabel(vehicle: Vehicle): string {
+  const model = vehicle.vehicle_model;
+  const name = model ? [model.make, model.model].filter(Boolean).join(" ") : null;
+  return name ?? vehicle.reg_number ?? vehicle.vin;
+}
+
+function statusWord(status: string): string {
+  return STATUS_WORDS[status] ?? "Open";
+}
 
 export default function CasesScreen() {
+  const navigation = useNavigation<any>();
+
   const [caseList, setCaseList] = useState<CaseItem[]>([]);
   const [loading, setLoading] = useState(true);
-  const [modalVisible, setModalVisible] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const [formOpen, setFormOpen] = useState(false);
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
-  const [priority, setPriority] = useState("normal");
+  const [vehicleList, setVehicleList] = useState<Vehicle[]>([]);
+  const [vehicleId, setVehicleId] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+  /** The case just raised: the form turns into its confirmation. */
+  const [raised, setRaised] = useState<CaseItem | null>(null);
 
-  const load = () => {
-    cases.myCases().then(setCaseList).finally(() => setLoading(false));
-  };
-  useEffect(() => { load(); }, []);
-
-  const handleSubmit = async () => {
-    if (!title.trim()) { Alert.alert("Required", "Please enter a title."); return; }
-    setSubmitting(true);
+  const load = useCallback(async (mode: "first" | "refresh") => {
+    if (mode === "first") setLoading(true);
     try {
-      await cases.submit({ title: title.trim(), description: description.trim() || undefined, priority });
-      setModalVisible(false);
-      setTitle(""); setDescription(""); setPriority("normal");
-      load();
-    } catch (e: any) {
-      Alert.alert("Failed", e.message);
+      const rows = await cases.myCases();
+      const list = Array.isArray(rows) ? [...rows] : [];
+      // Newest first, whatever order the server sent.
+      list.sort((a, b) => (b.created_at ?? "").localeCompare(a.created_at ?? ""));
+      setCaseList(list);
+      setError(null);
+    } catch (e) {
+      // Nothing raised yet is an empty screen, not a failure.
+      if (e instanceof ApiError && e.status === 404) {
+        setCaseList([]);
+        setError(null);
+      } else {
+        setError(e instanceof Error ? e.message : "We could not load your cases.");
+      }
+      // Whatever failed, the rows already on screen stay on screen.
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  }, []);
+
+  // The focus effect also runs on mount, so this is the first load as well as
+  // the refresh after a case was closed on its own screen.
+  useFocusEffect(
+    useCallback(() => {
+      load("refresh");
+    }, [load])
+  );
+
+  const refresh = useCallback(() => {
+    setRefreshing(true);
+    load("refresh");
+  }, [load]);
+
+  const openForm = useCallback(async () => {
+    setFormOpen(true);
+    setFormError(null);
+    setRaised(null);
+    if (vehicleList.length > 0) return;
+    try {
+      const list = await vehicles.list();
+      setVehicleList(list);
+      if (list.length === 1) setVehicleId(list[0].id);
+    } catch {
+      // Naming the car is optional, so this never blocks the complaint.
+    }
+  }, [vehicleList.length]);
+
+  const closeForm = useCallback(() => {
+    setFormOpen(false);
+    setTitle("");
+    setDescription("");
+    setFormError(null);
+    setRaised(null);
+  }, []);
+
+  const submit = useCallback(async () => {
+    const heading = title.trim();
+    if (!heading) {
+      setFormError("Please say in a line what went wrong.");
+      return;
+    }
+    setSubmitting(true);
+    setFormError(null);
+    try {
+      const body: NewCaseBody = {
+        title: heading,
+        case_type: "complaint",
+        ...(description.trim() ? { description: description.trim() } : {}),
+        ...(vehicleId ? { vehicle_id: vehicleId } : {}),
+      };
+      const created = await cases.submit(body);
+      setRaised(created);
+      setTitle("");
+      setDescription("");
+      load("refresh");
+    } catch (e) {
+      setFormError(
+        e instanceof Error ? e.message : "We could not log that just now. Please try again."
+      );
     } finally {
       setSubmitting(false);
     }
-  };
+  }, [description, load, title, vehicleId]);
 
-  if (loading) return <Spinner />;
+  /* --------------------------------------------------------------- render */
+
+  const body = loading ? (
+    <View style={styles.centre}>
+      <ActivityIndicator color={colors.teal} />
+      <Text style={styles.centreText}>Looking up your cases</Text>
+    </View>
+  ) : error && caseList.length === 0 ? (
+    <View style={styles.centre}>
+      <Ionicons name="cloud-offline-outline" size={34} color={colors.textFaint} />
+      <Text style={styles.centreText}>{error}</Text>
+      <TouchableOpacity
+        onPress={() => load("first")}
+        style={styles.retryButton}
+        accessibilityRole="button"
+        accessibilityLabel="Try again"
+      >
+        <Text style={styles.retryButtonText}>Try again</Text>
+      </TouchableOpacity>
+    </View>
+  ) : (
+    <ScrollView
+      contentContainerStyle={styles.content}
+      refreshControl={
+        <RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.teal} />
+      }
+    >
+      {/* A failed refresh must not wipe the rows the owner was reading. */}
+      {error ? (
+        <View style={styles.banner}>
+          <Ionicons name="cloud-offline-outline" size={14} color={colors.red} />
+          <Text style={styles.bannerText}>{error} Pull down to try again.</Text>
+        </View>
+      ) : null}
+
+      {caseList.length === 0 ? (
+        <Card style={styles.emptyCard}>
+          <Ionicons name="shield-checkmark-outline" size={34} color={colors.teal} />
+          <Text style={styles.emptyTitle}>Nothing open</Text>
+          <Text style={styles.emptyBody}>
+            You have not raised anything with your dealer. If something is not right
+            with your car or with a visit, raise it here and a service manager sees it
+            the same day.
+          </Text>
+        </Card>
+      ) : (
+        caseList.map((item) => {
+          const colour = STATUS_COLOURS[item.status] ?? colors.textMuted;
+          return (
+            <TouchableOpacity
+              key={item.id}
+              onPress={() => navigation.navigate("CaseDetail", { caseId: item.id })}
+              activeOpacity={0.8}
+              accessibilityRole="button"
+              accessibilityLabel={`${item.title}. ${statusWord(item.status)}.`}
+            >
+              <Card style={styles.caseCard}>
+                <View style={styles.caseHead}>
+                  <Text style={styles.caseTitle}>{item.title}</Text>
+                  <Ionicons name="chevron-forward" size={16} color={colors.textFaint} />
+                </View>
+                <View style={styles.caseMeta}>
+                  <View style={[styles.dot, { backgroundColor: colour }]} />
+                  <Text style={[styles.caseStatus, { color: colour }]}>
+                    {statusWord(item.status)}
+                  </Text>
+                  {item.case_type ? (
+                    <Text style={styles.caseType}>
+                      {TYPE_WORDS[item.case_type] ?? TYPE_WORDS.question}
+                    </Text>
+                  ) : null}
+                </View>
+                <Text style={styles.caseWhen}>Raised {fmtRelative(item.created_at)}</Text>
+                {item.description ? (
+                  <Text style={styles.caseDescription} numberOfLines={2}>
+                    {item.description}
+                  </Text>
+                ) : null}
+              </Card>
+            </TouchableOpacity>
+          );
+        })
+      )}
+
+      <Button
+        label="Raise a complaint"
+        onPress={openForm}
+        variant="secondary"
+        style={styles.raiseButton}
+      />
+      <Text style={styles.footNote}>
+        A complaint reaches a service manager straight away. Anything smaller is
+        quicker to ask in the chat.
+      </Text>
+    </ScrollView>
+  );
 
   return (
-    <View style={{ flex: 1, backgroundColor: colors.midnight }}>
+    <View style={styles.screen}>
       <Header
-        title="Support Cases"
+        title="Your cases"
+        subtitle="What you have raised with your dealer"
         right={
-          <TouchableOpacity onPress={() => setModalVisible(true)}>
+          <TouchableOpacity
+            onPress={openForm}
+            accessibilityRole="button"
+            accessibilityLabel="Raise a complaint"
+            hitSlop={8}
+          >
             <Ionicons name="add-circle-outline" size={24} color={colors.teal} />
           </TouchableOpacity>
         }
       />
-      <ScrollView contentContainerStyle={styles.content}>
-        {caseList.length === 0 ? (
-          <Card><Text style={{ color: colors.textMuted, textAlign: "center" }}>No cases yet. Tap + to raise an issue.</Text></Card>
-        ) : (
-          caseList.map((c) => (
-            <Card key={c.id} style={styles.caseCard}>
-              <View style={styles.caseRow}>
-                <Text style={styles.caseTitle}>{c.title}</Text>
-                <View style={[styles.priorityBadge, { backgroundColor: `${PRIORITY_COLORS[c.priority] ?? colors.textMuted}20` }]}>
-                  <Text style={[styles.priorityText, { color: PRIORITY_COLORS[c.priority] ?? colors.textMuted }]}>
-                    {c.priority}
-                  </Text>
-                </View>
-              </View>
-              <View style={styles.caseStatusRow}>
-                <View style={[styles.statusDot, { backgroundColor: STATUS_COLORS[c.status] ?? colors.textMuted }]} />
-                <Text style={[styles.statusText, { color: STATUS_COLORS[c.status] ?? colors.textMuted }]}>
-                  {c.status.replace(/_/g, " ")}
-                </Text>
-                <Text style={styles.caseDate}>
-                  {new Date(c.created_at).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}
-                </Text>
-              </View>
-              {c.description ? <Text style={styles.caseDesc}>{c.description}</Text> : null}
-            </Card>
-          ))
-        )}
-      </ScrollView>
+      <ServerBanner />
+      {body}
 
-      {/* New case modal */}
-      <Modal visible={modalVisible} animationType="slide" presentationStyle="pageSheet">
-        <View style={styles.modal}>
-          <View style={styles.modalHeader}>
-            <Text style={styles.modalTitle}>Raise a Case</Text>
-            <TouchableOpacity onPress={() => setModalVisible(false)}>
-              <Ionicons name="close" size={24} color={colors.textMuted} />
-            </TouchableOpacity>
-          </View>
-
-          <ScrollView contentContainerStyle={styles.modalContent}>
-            {/* Quick templates */}
-            <Text style={styles.sectionLabel}>Quick templates</Text>
-            {TEMPLATES.map((t) => (
-              <TouchableOpacity key={t} onPress={() => setTitle(t)} style={styles.template}>
-                <Text style={styles.templateText}>{t}</Text>
+      <Modal visible={formOpen} animationType="slide" onRequestClose={closeForm}>
+        <KeyboardAvoidingView
+          style={styles.screen}
+          behavior={Platform.OS === "ios" ? "padding" : undefined}
+        >
+          <Header
+            title={raised ? "Logged" : "Raise a complaint"}
+            showBack={false}
+            right={
+              <TouchableOpacity
+                onPress={closeForm}
+                accessibilityRole="button"
+                accessibilityLabel="Close"
+                hitSlop={8}
+              >
+                <Ionicons name="close" size={24} color={colors.textMuted} />
               </TouchableOpacity>
-            ))}
+            }
+          />
 
-            <Text style={[styles.sectionLabel, { marginTop: spacing.md }]}>Issue title *</Text>
-            <TextInput
-              style={styles.input}
-              value={title}
-              onChangeText={setTitle}
-              placeholder="Describe your issue…"
-              placeholderTextColor={colors.textFaint}
-            />
+          {raised ? (
+            <ScrollView contentContainerStyle={styles.content}>
+              <Card variant="highlight" style={styles.doneCard}>
+                <Ionicons name="checkmark-circle" size={34} color={colors.teal} />
+                <Text style={styles.doneTitle}>{raised.title}</Text>
+                <Text style={styles.doneBody}>
+                  A service manager at your dealer has been alerted, and someone will
+                  follow up with you within 48 hours. Nothing is closed until you say
+                  it is fixed.
+                </Text>
+              </Card>
+              <Button
+                label="See the case"
+                onPress={() => {
+                  closeForm();
+                  navigation.navigate("CaseDetail", { caseId: raised.id });
+                }}
+                style={styles.raiseButton}
+              />
+              <Button label="Done" onPress={closeForm} variant="ghost" />
+            </ScrollView>
+          ) : (
+            <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+              <Text style={styles.fieldLabel}>What went wrong?</Text>
+              <TextInput
+                style={styles.input}
+                value={title}
+                onChangeText={setTitle}
+                placeholder="A rattle from the front since the last service"
+                placeholderTextColor={colors.textFaint}
+                accessibilityLabel="What went wrong"
+              />
 
-            <Text style={[styles.sectionLabel, { marginTop: spacing.md }]}>Details (optional)</Text>
-            <TextInput
-              style={[styles.input, styles.textArea]}
-              value={description}
-              onChangeText={setDescription}
-              placeholder="Additional details…"
-              placeholderTextColor={colors.textFaint}
-              multiline
-              numberOfLines={4}
-            />
+              <Text style={[styles.fieldLabel, styles.fieldSpaced]}>
+                Anything else we should know? (optional)
+              </Text>
+              <TextInput
+                style={[styles.input, styles.textArea]}
+                value={description}
+                onChangeText={setDescription}
+                placeholder="When it started, what it sounds like, who you spoke to…"
+                placeholderTextColor={colors.textFaint}
+                multiline
+                accessibilityLabel="Anything else we should know"
+              />
 
-            <Text style={[styles.sectionLabel, { marginTop: spacing.md }]}>Priority</Text>
-            <View style={styles.priorityRow}>
-              {["low", "normal", "high", "urgent"].map((p) => (
-                <TouchableOpacity
-                  key={p}
-                  onPress={() => setPriority(p)}
-                  style={[styles.priorityBtn, priority === p && { backgroundColor: `${PRIORITY_COLORS[p]}30`, borderColor: `${PRIORITY_COLORS[p]}60` }]}
-                >
-                  <Text style={[styles.priorityBtnText, { color: priority === p ? PRIORITY_COLORS[p] : colors.textMuted }]}>
-                    {p}
+              {vehicleList.length > 0 ? (
+                <>
+                  <Text style={[styles.fieldLabel, styles.fieldSpaced]}>
+                    Which car? (optional)
                   </Text>
-                </TouchableOpacity>
-              ))}
-            </View>
+                  <View style={styles.chipRow}>
+                    {vehicleList.map((vehicle) => {
+                      const picked = vehicle.id === vehicleId;
+                      return (
+                        <TouchableOpacity
+                          key={vehicle.id}
+                          onPress={() => setVehicleId(picked ? null : vehicle.id)}
+                          style={[styles.chip, picked && styles.chipPicked]}
+                          accessibilityRole="button"
+                          accessibilityLabel={vehicleLabel(vehicle)}
+                        >
+                          <Text style={[styles.chipText, picked && styles.chipTextPicked]}>
+                            {vehicleLabel(vehicle)}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                </>
+              ) : null}
 
-            <Button label="Submit Case" onPress={handleSubmit} loading={submitting} style={{ marginTop: spacing.lg }} />
-          </ScrollView>
-        </View>
+              {formError ? <Text style={styles.formError}>{formError}</Text> : null}
+
+              <Button
+                label="Raise it"
+                onPress={submit}
+                loading={submitting}
+                style={styles.raiseButton}
+              />
+              <Text style={styles.footNote}>
+                This goes to a service manager, not to a queue. You will hear from
+                someone within 48 hours, and only your word closes it.
+              </Text>
+            </ScrollView>
+          )}
+        </KeyboardAvoidingView>
       </Modal>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  content: { padding: spacing.md, paddingBottom: 40 },
-  caseCard: { marginBottom: spacing.sm },
-  caseRow: { flexDirection: "row", alignItems: "flex-start", justifyContent: "space-between" },
-  caseTitle: { color: colors.text, fontSize: 14, fontWeight: "600", flex: 1 },
-  priorityBadge: { borderRadius: radius.full, paddingHorizontal: 8, paddingVertical: 2, marginLeft: 8 },
-  priorityText: { fontSize: 10, fontWeight: "600", textTransform: "uppercase" },
-  caseStatusRow: { flexDirection: "row", alignItems: "center", marginTop: 6, gap: 6 },
-  statusDot: { width: 6, height: 6, borderRadius: 3 },
-  statusText: { fontSize: 12, fontWeight: "500", textTransform: "capitalize", flex: 1 },
-  caseDate: { color: colors.textFaint, fontSize: 11 },
-  caseDesc: { color: colors.textFaint, fontSize: 12, marginTop: 6, fontStyle: "italic" },
-  modal: { flex: 1, backgroundColor: colors.midnight },
-  modalHeader: {
-    flexDirection: "row", justifyContent: "space-between", alignItems: "center",
-    padding: spacing.md, paddingTop: 56,
-    borderBottomWidth: 1, borderBottomColor: "rgba(255,255,255,0.05)",
+  screen: { flex: 1, backgroundColor: colors.midnight },
+  content: { padding: spacing.md, paddingBottom: 48, gap: spacing.sm },
+  centre: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: spacing.sm,
+    padding: spacing.lg,
   },
-  modalTitle: { color: colors.text, fontSize: 18, fontWeight: "700" },
-  modalContent: { padding: spacing.md, paddingBottom: 60 },
-  sectionLabel: { color: colors.textMuted, fontSize: 12, fontWeight: "500", marginBottom: 6 },
-  template: {
-    backgroundColor: "rgba(255,255,255,0.05)",
-    borderRadius: radius.sm,
-    padding: 10,
-    marginBottom: 6,
-    borderWidth: 1,
-    borderColor: colors.cardBorder,
-  },
-  templateText: { color: colors.text, fontSize: 13 },
-  input: {
-    backgroundColor: "rgba(255,255,255,0.06)",
-    borderWidth: 1,
-    borderColor: colors.cardBorder,
+  centreText: { ...typography.small, textAlign: "center" },
+  retryButton: {
+    marginTop: spacing.sm,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
     borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: `${colors.teal}40`,
+    backgroundColor: `${colors.teal}15`,
+  },
+  retryButtonText: { ...typography.body, color: colors.teal, fontWeight: "600" },
+
+  banner: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.sm,
+    padding: spacing.sm,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: `${colors.red}40`,
+    backgroundColor: `${colors.red}12`,
+  },
+  bannerText: { ...typography.small, flex: 1 },
+
+  emptyCard: { alignItems: "center", gap: spacing.sm, paddingVertical: spacing.lg },
+  emptyTitle: { ...typography.h3 },
+  emptyBody: { ...typography.small, textAlign: "center", lineHeight: 18 },
+
+  caseCard: { gap: 4 },
+  caseHead: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
+  caseTitle: { ...typography.h3, flex: 1, fontSize: 15 },
+  caseMeta: { flexDirection: "row", alignItems: "center", gap: 6 },
+  dot: { width: 6, height: 6, borderRadius: 3 },
+  caseStatus: { ...typography.small, fontWeight: "600" },
+  caseType: { ...typography.caption, color: colors.textMuted },
+  caseWhen: { ...typography.caption },
+  caseDescription: { ...typography.small, lineHeight: 18, marginTop: 2 },
+
+  raiseButton: { marginTop: spacing.sm },
+  footNote: { ...typography.caption, lineHeight: 15, textAlign: "center", marginTop: 4 },
+
+  fieldLabel: { ...typography.small, color: colors.textMuted, marginBottom: 6 },
+  fieldSpaced: { marginTop: spacing.sm },
+  input: {
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.cardBorder,
+    backgroundColor: "rgba(255,255,255,0.06)",
     padding: 12,
     color: colors.text,
     fontSize: 14,
   },
-  textArea: { height: 100, textAlignVertical: "top" },
-  priorityRow: { flexDirection: "row", gap: spacing.sm },
-  priorityBtn: {
-    flex: 1, paddingVertical: 8, borderRadius: radius.sm,
-    borderWidth: 1, borderColor: colors.cardBorder,
-    alignItems: "center",
-    backgroundColor: "rgba(255,255,255,0.04)",
+  textArea: { height: 110, textAlignVertical: "top" },
+
+  chipRow: { flexDirection: "row", flexWrap: "wrap", gap: 7 },
+  chip: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: radius.full,
+    borderWidth: 1,
+    borderColor: colors.cardBorder,
+    backgroundColor: "rgba(255,255,255,0.05)",
   },
-  priorityBtnText: { fontSize: 12, fontWeight: "600", textTransform: "capitalize" },
+  chipPicked: { borderColor: `${colors.teal}60`, backgroundColor: `${colors.teal}20` },
+  chipText: { ...typography.small, color: colors.textMuted },
+  chipTextPicked: { color: colors.teal, fontWeight: "600" },
+
+  formError: { ...typography.small, color: colors.red, marginTop: spacing.sm },
+
+  doneCard: { alignItems: "center", gap: spacing.sm, paddingVertical: spacing.lg },
+  doneTitle: { ...typography.h3, textAlign: "center" },
+  doneBody: { ...typography.small, textAlign: "center", lineHeight: 19 },
 });

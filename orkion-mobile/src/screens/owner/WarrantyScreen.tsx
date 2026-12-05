@@ -1,5 +1,12 @@
 import React, { useCallback, useState } from "react";
-import { View, Text, StyleSheet, ScrollView, RefreshControl, Alert } from "react-native";
+import {
+  View,
+  Text,
+  StyleSheet,
+  ScrollView,
+  RefreshControl,
+  Alert,
+} from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
 import { Ionicons } from "@expo/vector-icons";
 import { journey } from "@/api";
@@ -9,6 +16,7 @@ import Header from "@/components/Header";
 import Button from "@/components/Button";
 import Spinner from "@/components/Spinner";
 import { colors, radius, spacing, typography } from "@/theme";
+import { fmtDate, fmtKm, fmtRupees } from "@/lib/format";
 
 const STAGE_META: Record<string, { label: string; color: string; icon: string }> = {
   in_warranty: { label: "In warranty", color: colors.green, icon: "shield-checkmark" },
@@ -17,14 +25,10 @@ const STAGE_META: Record<string, { label: string; color: string; icon: string }>
   unknown: { label: "Not on file", color: colors.textMuted, icon: "help-circle-outline" },
 };
 
-function fmtDate(iso: string | null) {
-  if (!iso) return "—";
-  return new Date(iso).toLocaleDateString("en-IN", {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-  });
-}
+const LIMIT_WORD: Record<string, string> = {
+  time: "the date",
+  distance: "the distance",
+};
 
 export default function WarrantyScreen() {
   const [data, setData] = useState<WarrantyStatus | null>(null);
@@ -35,7 +39,7 @@ export default function WarrantyScreen() {
     try {
       setData(await journey.warranty());
     } catch (e: any) {
-      Alert.alert("Could not load warranty", e.message);
+      Alert.alert("Could not load warranty", e?.message ?? "Please try again.");
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -56,6 +60,8 @@ export default function WarrantyScreen() {
     data.distance_limit_km && data.distance_limit_km > 0
       ? Math.min(data.odometer_km / data.distance_limit_km, 1)
       : 0;
+  const nearExpiry = data.stage === "ending" || data.stage === "expired";
+  const limitWord = data.limited_by ? LIMIT_WORD[data.limited_by] ?? data.limited_by : null;
 
   return (
     <View style={styles.flex}>
@@ -73,15 +79,20 @@ export default function WarrantyScreen() {
           />
         }
       >
+        {/* ---------- Status ---------- */}
         <Card variant={data.stage === "in_warranty" ? "highlight" : "default"}>
           <View style={styles.statusRow}>
             <Ionicons name={meta.icon as any} size={26} color={meta.color} />
             <View style={{ flex: 1 }}>
-              <Text style={[styles.statusLabel, { color: meta.color }]}>{meta.label}</Text>
-              {data.effective_days_remaining !== null && data.effective_days_remaining > 0 ? (
+              <Text style={[styles.statusLabel, { color: meta.color }]}>
+                {meta.label}
+              </Text>
+              {data.effective_days_remaining !== null &&
+              data.effective_days_remaining > 0 ? (
                 <Text style={styles.statusSub}>
-                  About {data.effective_days_remaining} days left
-                  {data.limited_by ? `, limited by ${data.limited_by}` : ""}
+                  About {data.effective_days_remaining.toLocaleString("en-IN")} days
+                  left
+                  {limitWord ? `, because ${limitWord} runs out first` : ""}
                 </Text>
               ) : (
                 <Text style={styles.statusSub}>Cover has ended on this car</Text>
@@ -90,60 +101,85 @@ export default function WarrantyScreen() {
           </View>
         </Card>
 
+        {/* ---------- Two limits, side by side ---------- */}
         <Card>
           <Text style={styles.sectionTitle}>Two limits, whichever comes first</Text>
 
-          <View style={styles.limitBlock}>
-            <View style={styles.limitHead}>
-              <Text style={styles.limitLabel}>By time</Text>
-              <Text style={styles.limitValue}>{fmtDate(data.expiry_date)}</Text>
+          <View style={styles.twoUp}>
+            <View
+              style={[
+                styles.side,
+                data.limited_by === "time" && styles.sideFirst,
+              ]}
+            >
+              <Text style={styles.sideLabel}>By date</Text>
+              <Text style={styles.sideValue}>{fmtDate(data.expiry_date)}</Text>
+              <Text style={styles.sideNote}>
+                {data.days_remaining !== null
+                  ? data.days_remaining > 0
+                    ? `${data.days_remaining.toLocaleString("en-IN")} days remaining`
+                    : "Passed"
+                  : "No date on file"}
+              </Text>
+              {data.limited_by === "time" ? (
+                <Text style={styles.firstTag}>Reached first</Text>
+              ) : null}
             </View>
-            <Text style={styles.limitNote}>
-              {data.days_remaining !== null
-                ? data.days_remaining > 0
-                  ? `${data.days_remaining} days remaining`
-                  : "Passed"
-                : "No date on file"}
-            </Text>
+
+            <View
+              style={[
+                styles.side,
+                data.limited_by === "distance" && styles.sideFirst,
+              ]}
+            >
+              <Text style={styles.sideLabel}>By distance</Text>
+              <Text style={styles.sideValue}>{fmtKm(data.distance_limit_km)}</Text>
+              <Text style={styles.sideNote}>
+                {data.km_remaining !== null
+                  ? data.km_remaining > 0
+                    ? `${fmtKm(data.km_remaining)} remaining`
+                    : "Passed"
+                  : "No limit on file"}
+              </Text>
+              {data.limited_by === "distance" ? (
+                <Text style={styles.firstTag}>Reached first</Text>
+              ) : null}
+            </View>
           </View>
 
-          <View style={styles.limitBlock}>
-            <View style={styles.limitHead}>
-              <Text style={styles.limitLabel}>By distance</Text>
-              <Text style={styles.limitValue}>
-                {data.distance_limit_km
-                  ? `${data.distance_limit_km.toLocaleString("en-IN")} km`
-                  : "—"}
-              </Text>
-            </View>
-            <View style={styles.bar}>
-              <View
-                style={[
-                  styles.barFill,
-                  { width: `${kmPct * 100}%`, backgroundColor: kmPct > 0.85 ? colors.amber : colors.teal },
-                ]}
-              />
-            </View>
-            <Text style={styles.limitNote}>
-              {data.odometer_km.toLocaleString("en-IN")} km estimated today
-              {data.km_remaining !== null && data.km_remaining > 0
-                ? ` · ${data.km_remaining.toLocaleString("en-IN")} km left`
-                : ""}
-            </Text>
+          <View style={styles.bar}>
+            <View
+              style={[
+                styles.barFill,
+                {
+                  width: `${kmPct * 100}%`,
+                  backgroundColor: kmPct > 0.85 ? colors.amber : colors.teal,
+                },
+              ]}
+            />
           </View>
+          <Text style={styles.barNote}>
+            {fmtKm(data.odometer_km)} estimated today
+            {data.distance_limit_km ? ` of ${fmtKm(data.distance_limit_km)}` : ""}
+          </Text>
 
           {data.limited_by ? (
             <View style={styles.calloutBox}>
-              <Ionicons name="information-circle-outline" size={15} color={colors.teal} />
+              <Ionicons
+                name="information-circle-outline"
+                size={15}
+                color={colors.teal}
+              />
               <Text style={styles.callout}>
-                At your current driving, the {data.limited_by} limit is the one you will
-                reach first.
+                At the rate you drive, {limitWord} is the limit you will reach first,
+                so that is the one this screen counts down.
               </Text>
             </View>
           ) : null}
         </Card>
 
-        {data.covered ? (
+        {/* ---------- Covered ---------- */}
+        {data.covered?.length ? (
           <Card>
             <Text style={styles.sectionTitle}>Covered</Text>
             {data.covered.map((item) => (
@@ -155,32 +191,41 @@ export default function WarrantyScreen() {
           </Card>
         ) : null}
 
-        {data.not_covered ? (
+        {/* ---------- Not covered ---------- */}
+        {data.not_covered?.length ? (
           <Card>
             <Text style={styles.sectionTitle}>Not covered</Text>
             {data.not_covered.map((item) => (
               <View key={item} style={styles.listRow}>
                 <Ionicons name="close-circle" size={16} color={colors.textFaint} />
-                <Text style={[styles.listText, { color: colors.textMuted }]}>{item}</Text>
+                <Text style={[styles.listText, { color: colors.textMuted }]}>
+                  {item}
+                </Text>
               </View>
             ))}
           </Card>
         ) : null}
 
+        {/* ---------- Plans ---------- */}
         {data.plans?.length ? (
-          <Card>
+          <Card variant={nearExpiry ? "highlight" : "default"}>
             <Text style={styles.sectionTitle}>
               {data.stage === "expired" ? "Service packages" : "Keep your cover going"}
             </Text>
+            {nearExpiry ? (
+              <Text style={styles.plansIntro}>
+                {data.stage === "expired"
+                  ? "Factory cover has ended. These packages pick up where it left off."
+                  : "Cover is close enough to its end that extending it is worth a look. Prices start at the figures below and depend on the car's condition."}
+              </Text>
+            ) : null}
             {data.plans.map((plan) => (
               <View key={plan.name} style={styles.plan}>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.planName}>{plan.name}</Text>
                   <Text style={styles.planDetail}>{plan.detail}</Text>
                 </View>
-                <Text style={styles.planPrice}>
-                  from Rs {plan.price_from.toLocaleString("en-IN")}
-                </Text>
+                <Text style={styles.planPrice}>from {fmtRupees(plan.price_from)}</Text>
               </View>
             ))}
             <Button
@@ -189,7 +234,7 @@ export default function WarrantyScreen() {
               onPress={() =>
                 Alert.alert(
                   "Advisor requested",
-                  "An advisor who already knows your car will reach out in your usual channel."
+                  "An advisor who already knows your car will reach out on your usual channel."
                 )
               }
               style={{ marginTop: spacing.sm }}
@@ -198,7 +243,7 @@ export default function WarrantyScreen() {
         ) : null}
 
         <Text style={styles.footnote}>
-          Distance figures are estimates from your driving, corrected at each
+          Distance figures are estimates from your own driving, corrected at each
           workshop visit.
         </Text>
       </ScrollView>
@@ -209,23 +254,46 @@ export default function WarrantyScreen() {
 const styles = StyleSheet.create({
   flex: { flex: 1, backgroundColor: colors.midnight },
   container: { padding: spacing.md, paddingBottom: spacing.xl, gap: spacing.md },
+
   statusRow: { flexDirection: "row", alignItems: "center", gap: spacing.md },
   statusLabel: { fontSize: 17, fontWeight: "700" },
-  statusSub: { ...typography.small, marginTop: 2 },
+  statusSub: { ...typography.small, marginTop: 2, lineHeight: 18 },
+
   sectionTitle: { ...typography.h3, marginBottom: spacing.md },
-  limitBlock: { marginBottom: spacing.md },
-  limitHead: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
-  limitLabel: { ...typography.small, color: colors.textMuted },
-  limitValue: { ...typography.body, fontWeight: "600" },
-  limitNote: { ...typography.caption, marginTop: 4 },
+
+  twoUp: { flexDirection: "row", gap: spacing.sm },
+  side: {
+    flex: 1,
+    padding: spacing.sm,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.cardBorder,
+    backgroundColor: "rgba(255,255,255,0.03)",
+  },
+  sideFirst: {
+    borderColor: `${colors.teal}50`,
+    backgroundColor: `${colors.teal}10`,
+  },
+  sideLabel: { ...typography.caption },
+  sideValue: { ...typography.body, fontWeight: "700", marginTop: 3 },
+  sideNote: { ...typography.caption, marginTop: 3, lineHeight: 15 },
+  firstTag: {
+    ...typography.caption,
+    color: colors.teal,
+    marginTop: 6,
+    fontWeight: "600",
+  },
+
   bar: {
     height: 6,
     borderRadius: radius.full,
     backgroundColor: "rgba(255,255,255,0.08)",
-    marginTop: spacing.sm,
+    marginTop: spacing.md,
     overflow: "hidden",
   },
   barFill: { height: "100%", borderRadius: radius.full },
+  barNote: { ...typography.caption, marginTop: 4, marginBottom: spacing.md },
+
   calloutBox: {
     flexDirection: "row",
     gap: 6,
@@ -234,8 +302,20 @@ const styles = StyleSheet.create({
     borderRadius: radius.sm,
   },
   callout: { ...typography.small, color: colors.text, flex: 1, lineHeight: 18 },
-  listRow: { flexDirection: "row", alignItems: "flex-start", gap: spacing.sm, marginBottom: spacing.sm },
+
+  listRow: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: spacing.sm,
+    marginBottom: spacing.sm,
+  },
   listText: { ...typography.body, flex: 1, lineHeight: 19 },
+
+  plansIntro: {
+    ...typography.small,
+    lineHeight: 18,
+    marginBottom: spacing.sm,
+  },
   plan: {
     flexDirection: "row",
     alignItems: "center",
@@ -247,5 +327,6 @@ const styles = StyleSheet.create({
   planName: { ...typography.body, fontWeight: "600" },
   planDetail: { ...typography.caption, marginTop: 2, lineHeight: 15 },
   planPrice: { ...typography.small, color: colors.teal, fontWeight: "600" },
+
   footnote: { ...typography.caption, textAlign: "center", lineHeight: 16 },
 });

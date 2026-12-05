@@ -225,6 +225,11 @@ def _role(value: str | None) -> str:
 
 
 def _message_dict(msg: Message) -> dict:
+    # The citations are what let the app show where each figure came from. They
+    # were written onto the message when it was answered, so they must be read
+    # back with it — otherwise "show your sources" goes blank the moment the
+    # owner reopens the app.
+    meta = msg.metadata_json or {}
     return {
         "id": str(msg.id),
         "role": _role(msg.role),
@@ -232,6 +237,8 @@ def _message_dict(msg: Message) -> dict:
         "channel": msg.channel,
         "sender_name": msg.sender_name,
         "decision_id": str(msg.decision_id) if msg.decision_id else None,
+        "citations": meta.get("citations") or [],
+        "intent": meta.get("intent"),
         "created_at": msg.created_at.isoformat() if msg.created_at else None,
     }
 

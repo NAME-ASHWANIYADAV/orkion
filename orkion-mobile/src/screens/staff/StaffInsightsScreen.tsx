@@ -1,53 +1,152 @@
-import React, { useCallback, useState } from "react";
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, RefreshControl, Alert } from "react-native";
-import { useFocusEffect, useNavigation } from "@react-navigation/native";
+/**
+ * The dealer's numbers.
+ *
+ * The audit found this screen showing a 100% reply rate next to a hand-off
+ * nobody had answered, and no holdout group to compare anything against. So
+ * three rules hold here:
+ *
+ *   - every tile says what it counts, in a line of plain text underneath it;
+ *   - no percentage appears without saying what it is a percentage of;
+ *   - a modelled estimate is labelled as a model's guess, not as a measurement.
+ *
+ * The comparison is stated as a difference between ORKION's owners and the
+ * silent holdout group, with both group sizes on screen — a difference between
+ * two tiny groups is not a result, and the reader can see that for themselves.
+ */
+import React, { useCallback, useMemo, useState } from "react";
+import {
+  Alert,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+} from "react-native";
+import { useFocusEffect } from "@react-navigation/native";
 import { Ionicons } from "@expo/vector-icons";
-import { analytics, staff } from "@/api";
-import type { KPIs, OutboxItem } from "@/api";
+import { ApiError, analytics, staff } from "@/api";
+import type { OutboxItem, StaffIdentity } from "@/api";
 import Card from "@/components/Card";
-import Spinner from "@/components/Spinner";
+import ServerBanner from "@/components/ServerBanner";
+import { fmtLabel, fmtPercent, fmtRupees } from "@/lib/format";
 import { colors, radius, spacing, typography } from "@/theme";
 
-interface ChurnRow {
-  customer_id: string;
-  full_name: string;
-  email: string;
-  churn_risk_score: number;
+/* ------------------------------------------------------------------ shapes */
+
+/** The KPI strip, including the honest fields the server added. */
+interface KpiStrip {
+  total_customers: number;
+  total_vehicles: number;
+  high_churn_risk: number;
+  open_cases: number;
+  outbox_queued: number;
+  avg_response_rate: number;
+  reply_rate?: number;
+  messages_delivered_this_month?: number;
+  replies_this_month?: number;
+  silent_decisions?: number;
+  decisions_this_month?: number;
+  period_month?: string;
 }
 
-const RO_STATUS_COLOR: Record<string, string> = {
-  open: colors.blue,
-  in_progress: colors.teal,
-  waiting_parts: colors.amber,
-  ready: colors.green,
-  closed: colors.textMuted,
-  cancelled: colors.red,
-};
+interface ArmFigures {
+  owners: number;
+  churn_rate: number;
+  lifetime_value: number;
+  opt_out_rate: number;
+}
+
+interface Headline {
+  period_month?: string;
+  month?: string;
+  frozen?: boolean;
+  ai: ArmFigures;
+  holdout: ArmFigures;
+  delta: { churn_rate?: number; lifetime_value?: number; opt_out_rate?: number };
+  holdout_assigned?: number;
+  holdout_share?: number;
+}
+
+const REPORT_ROLES = ["service_manager", "dealer_admin"];
+
+/** The six months ending with the month the server says it is. */
+function recentMonths(anchor: string, count = 6): string[] {
+  const [y, m] = anchor.split("-").map(Number);
+  if (!y || !m) return [anchor];
+  const out: string[] = [];
+  for (let i = count - 1; i >= 0; i--) {
+    const d = new Date(y, m - 1 - i, 1);
+    out.push(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`);
+  }
+  return out;
+}
+
+function monthWord(period?: string): string {
+  if (!period) return "this month";
+  const [y, m] = period.split("-").map(Number);
+  if (!y || !m) return period;
+  const names = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  return `${names[m - 1]} ${y}`;
+}
+
+function explain(e: unknown, fallback: string): string {
+  if (e instanceof ApiError) {
+    if (e.status === 403) return "Your role cannot read the dealer's numbers.";
+    if (e.status === 404) return "Nothing measured yet.";
+    return e.message || fallback;
+  }
+  return (e as Error)?.message || fallback;
+}
 
 export default function StaffInsightsScreen() {
-  const navigation = useNavigation<any>();
-  const [kpis, setKpis] = useState<KPIs | null>(null);
-  const [churn, setChurn] = useState<ChurnRow[]>([]);
-  const [svc, setSvc] = useState<Record<string, number>>({});
+  const [me, setMe] = useState<StaffIdentity | null>(null);
+  const [kpis, setKpis] = useState<KpiStrip | null>(null);
+  const [headline, setHeadline] = useState<Headline | null>(null);
+  const [months, setMonths] = useState<Array<{ period: string; figures: Headline | null }>>([]);
+  const [service, setService] = useState<Record<string, number>>({});
   const [outbox, setOutbox] = useState<OutboxItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
 
   const load = useCallback(async () => {
+    setError(null);
     try {
-      const [k, c, s, o] = await Promise.all([
-        analytics.kpis().catch(() => null),
-        analytics.churnList().catch(() => [] as ChurnRow[]),
+      const identity = await staff.me().catch(() => null);
+      if (identity) setMe(identity);
+      if (identity && !REPORT_ROLES.includes(identity.role)) {
+        setError("Your role cannot read the dealer's numbers. A manager can show you these.");
+        return;
+      }
+
+      const [strip, head, svc, queued] = await Promise.all([
+        analytics.kpis() as Promise<KpiStrip>,
+        analytics.dashboard() as Promise<Headline>,
         analytics.serviceSummary().catch(() => ({ repair_orders_by_status: {} })),
         staff.outbox("queued").catch(() => [] as OutboxItem[]),
       ]);
-      setKpis(k);
-      setChurn(c);
-      setSvc(s.repair_orders_by_status ?? {});
-      setOutbox(o);
-    } catch (e: any) {
-      Alert.alert("Could not load the dashboard", e.message);
+      setKpis(strip);
+      setHeadline(head);
+      setService(svc.repair_orders_by_status ?? {});
+      setOutbox(Array.isArray(queued) ? queued : []);
+
+      // The monthly snapshots: the same headline, one month at a time.
+      const anchor = head?.period_month ?? head?.month ?? strip?.period_month ?? "";
+      if (anchor) {
+        const periods = recentMonths(anchor);
+        const figures = await Promise.all(
+          periods.map((p) =>
+            (analytics.dashboard(p) as Promise<Headline>).catch(() => null)
+          )
+        );
+        setMonths(periods.map((period, i) => ({ period, figures: figures[i] })));
+      } else {
+        setMonths([]);
+      }
+    } catch (e) {
+      setError(explain(e, "Could not load the dealer's numbers."));
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -60,21 +159,38 @@ export default function StaffInsightsScreen() {
     }, [load])
   );
 
+  const period = headline?.period_month ?? headline?.month ?? kpis?.period_month;
+
+  const worstChurn = useMemo(
+    () =>
+      Math.max(
+        0.0001,
+        ...months.map((m) => m.figures?.ai?.churn_rate ?? 0),
+        headline?.ai?.churn_rate ?? 0
+      ),
+    [months, headline]
+  );
+
+  const serviceTotal = useMemo(
+    () => Object.values(service).reduce((a, b) => a + b, 0),
+    [service]
+  );
+
   const send = (item: OutboxItem) => {
     Alert.alert(
-      "Send this message",
-      `${item.channel.toUpperCase()}\n\n${item.content}`,
+      "Send this to the owner?",
+      `It goes out over ${fmtLabel(item.channel).toLowerCase()}:\n\n${item.content}`,
       [
-        { text: "Cancel", style: "cancel" },
+        { text: "Not now", style: "cancel" },
         {
-          text: "Send",
+          text: "Send it",
           onPress: async () => {
             setBusy(item.id);
             try {
               await staff.markSent(item.id);
               setOutbox((prev) => prev.filter((o) => o.id !== item.id));
-            } catch (e: any) {
-              Alert.alert("Could not send", e.message);
+            } catch (e) {
+              Alert.alert("It did not go", explain(e, "Please try again."));
             } finally {
               setBusy(null);
             }
@@ -84,22 +200,23 @@ export default function StaffInsightsScreen() {
     );
   };
 
-  if (loading) return <Spinner />;
-
-  const svcTotal = Object.values(svc).reduce((a, b) => a + b, 0);
-
   return (
     <View style={styles.flex}>
       <View style={styles.topBar}>
-        <View>
-          <Text style={styles.title}>Dashboard</Text>
-          <Text style={styles.subtitle}>Results and the health of the operation</Text>
+        <View style={{ flex: 1 }}>
+          <Text style={styles.title}>Dealer numbers</Text>
+          <Text style={styles.subtitle}>
+            {period ? monthWord(period) : "This month"}
+            {headline?.frozen ? " · closed and frozen" : " · still open, so it moves with the data"}
+          </Text>
         </View>
         <Ionicons name="stats-chart-outline" size={22} color={colors.teal} />
       </View>
 
+      <ServerBanner />
+
       <ScrollView
-        contentContainerStyle={styles.container}
+        contentContainerStyle={styles.content}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
@@ -111,123 +228,284 @@ export default function StaffInsightsScreen() {
           />
         }
       >
-        {kpis ? (
-          <View style={styles.kpiGrid}>
-            {[
-              { label: "Customers", val: kpis.total_customers, color: colors.text },
-              { label: "Vehicles", val: kpis.total_vehicles, color: colors.text },
-              { label: "At risk", val: kpis.high_churn_risk, color: colors.red },
-              { label: "Open cases", val: kpis.open_cases, color: colors.orange },
-              { label: "Queued", val: kpis.outbox_queued, color: colors.teal },
-              {
-                label: "Reply rate",
-                val: `${Math.round(kpis.avg_response_rate * 100)}%`,
-                color: colors.green,
-              },
-            ].map((k) => (
-              <View key={k.label} style={styles.kpiTile}>
-                <Text style={[styles.kpiVal, { color: k.color }]}>{k.val}</Text>
-                <Text style={styles.kpiLabel}>{k.label}</Text>
-              </View>
-            ))}
-          </View>
-        ) : null}
-
-        <Card>
-          <Text style={styles.sectionTitle}>Workshop</Text>
-          {svcTotal === 0 ? (
-            <Text style={styles.empty}>No repair orders on record.</Text>
-          ) : (
-            Object.entries(svc)
-              .filter(([, n]) => n > 0)
-              .map(([status, n]) => (
-                <View key={status} style={styles.svcRow}>
-                  <View
-                    style={[
-                      styles.svcDot,
-                      { backgroundColor: RO_STATUS_COLOR[status] ?? colors.textMuted },
-                    ]}
-                  />
-                  <Text style={styles.svcLabel}>{status.replace(/_/g, " ")}</Text>
-                  <Text style={styles.svcCount}>{n}</Text>
-                </View>
-              ))
-          )}
-        </Card>
-
-        <Card>
-          <View style={styles.sectionHead}>
-            <Text style={styles.sectionTitle}>Owners at risk</Text>
-            <Text style={styles.sectionCount}>{churn.length}</Text>
-          </View>
-          {churn.length === 0 ? (
-            <Text style={styles.empty}>
-              Nobody is drifting away right now. Risk is re-scored every night.
+        {loading ? (
+          <Card>
+            <Text style={styles.muted}>Working out the numbers…</Text>
+            <Text style={styles.footnote}>
+              The demo server sleeps when idle and can take a minute to wake.
             </Text>
-          ) : (
-            churn.slice(0, 10).map((row) => (
-              <TouchableOpacity
-                key={row.customer_id}
-                style={styles.churnRow}
-                onPress={() => navigation.navigate("Owner360", { customerId: row.customer_id })}
-              >
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.churnName}>{row.full_name}</Text>
-                  <Text style={styles.churnEmail}>{row.email}</Text>
-                </View>
-                <View style={styles.riskWrap}>
-                  <View style={styles.riskBar}>
-                    <View
-                      style={[
-                        styles.riskFill,
-                        {
-                          width: `${Math.min(row.churn_risk_score * 100, 100)}%`,
-                          backgroundColor:
-                            row.churn_risk_score >= 0.6 ? colors.red : colors.amber,
-                        },
-                      ]}
-                    />
+          </Card>
+        ) : error ? (
+          <Card variant="danger">
+            <Text style={styles.cardTitle}>{error}</Text>
+            <TouchableOpacity onPress={load} style={styles.retry}>
+              <Ionicons name="refresh" size={14} color={colors.teal} />
+              <Text style={styles.retryText}>Try again</Text>
+            </TouchableOpacity>
+          </Card>
+        ) : (
+          <>
+            {/* ------------------------------------------- the KPI tiles */}
+            {kpis ? (
+              <>
+                <Text style={styles.sectionLabel}>Where the dealer stands</Text>
+                <View style={styles.tileWrap}>
+                  <View style={styles.tile}>
+                    <Text style={styles.tileValue}>{kpis.total_customers}</Text>
+                    <Text style={styles.tileLabel}>Owners on the books</Text>
+                    <Text style={styles.tileDef}>
+                      Every owner this dealer has, across {kpis.total_vehicles} cars.
+                    </Text>
                   </View>
-                  <Text style={styles.riskText}>{Math.round(row.churn_risk_score * 100)}%</Text>
+                  <View style={styles.tile}>
+                    <Text style={[styles.tileValue, { color: colors.red }]}>
+                      {kpis.high_churn_risk}
+                    </Text>
+                    <Text style={styles.tileLabel}>At risk of leaving</Text>
+                    <Text style={styles.tileDef}>
+                      Owners the model puts above a six-in-ten chance of drifting away. A model's
+                      guess, not a measurement.
+                    </Text>
+                  </View>
+                  <View style={styles.tile}>
+                    <Text style={[styles.tileValue, { color: colors.orange }]}>
+                      {kpis.open_cases}
+                    </Text>
+                    <Text style={styles.tileLabel}>Open cases</Text>
+                    <Text style={styles.tileDef}>
+                      The same query the cases board runs, so this and the board cannot disagree.
+                    </Text>
+                  </View>
+                  <View style={styles.tile}>
+                    <Text style={[styles.tileValue, { color: colors.teal }]}>
+                      {fmtPercent(kpis.reply_rate ?? kpis.avg_response_rate)}
+                    </Text>
+                    <Text style={styles.tileLabel}>Owners reply</Text>
+                    <Text style={styles.tileDef}>
+                      {kpis.replies_this_month ?? 0} replies to the{" "}
+                      {kpis.messages_delivered_this_month ?? 0} messages actually delivered in{" "}
+                      {monthWord(period)} — queued messages are not counted.
+                    </Text>
+                  </View>
+                  <View style={styles.tile}>
+                    <Text style={[styles.tileValue, { color: colors.purple }]}>
+                      {kpis.silent_decisions ?? 0}
+                    </Text>
+                    <Text style={styles.tileLabel}>Times ORKION stayed quiet</Text>
+                    <Text style={styles.tileDef}>
+                      Out of {kpis.decisions_this_month ?? 0} decisions this month. A silence is a
+                      decision, and each one carries its reason.
+                    </Text>
+                  </View>
+                  <View style={styles.tile}>
+                    <Text style={[styles.tileValue, { color: colors.amber }]}>
+                      {kpis.outbox_queued}
+                    </Text>
+                    <Text style={styles.tileLabel}>Messages waiting to go</Text>
+                    <Text style={styles.tileDef}>
+                      Written and held for a person to approve, or for the owner's quiet hours to
+                      pass.
+                    </Text>
+                  </View>
                 </View>
-              </TouchableOpacity>
-            ))
-          )}
-        </Card>
+              </>
+            ) : null}
 
-        <Card>
-          <View style={styles.sectionHead}>
-            <Text style={styles.sectionTitle}>Outbox</Text>
-            <Text style={styles.sectionCount}>{outbox.length}</Text>
-          </View>
-          <Text style={styles.outboxNote}>
-            Messages the supervisor approved. Each one is sent exactly once, and consent
-            is re-checked at the moment of sending.
-          </Text>
-          {outbox.length === 0 ? (
-            <Text style={styles.empty}>
-              Nothing queued. Silence is a valid outcome — most runs end without a message.
+            {/* ------------------------------------------- the holdout */}
+            {headline ? (
+              <>
+                <Text style={styles.sectionLabel}>ORKION against the silent holdout</Text>
+                <Card style={{ gap: spacing.sm }}>
+                  <Text style={styles.footnote}>
+                    The holdout group gets no messages from ORKION at all. Everything else about
+                    them is the same, so the gap between the two groups is the nearest thing to an
+                    honest answer about whether ORKION earns its place.
+                  </Text>
+                  <View style={styles.compareHead}>
+                    <Text style={[styles.compareCell, styles.compareKey]}> </Text>
+                    <Text style={[styles.compareCell, styles.compareHeadText]}>
+                      ORKION{"\n"}
+                      {headline.ai?.owners ?? 0} owners
+                    </Text>
+                    <Text style={[styles.compareCell, styles.compareHeadText]}>
+                      Holdout{"\n"}
+                      {headline.holdout?.owners ?? 0} owners
+                    </Text>
+                  </View>
+
+                  <View style={styles.compareRow}>
+                    <Text style={[styles.compareCell, styles.compareKey]}>
+                      Lapsed owners{"\n"}
+                      <Text style={styles.tileDef}>
+                        no workshop visit in 18 months, as a share of the group
+                      </Text>
+                    </Text>
+                    <Text style={styles.compareCell}>{fmtPercent(headline.ai?.churn_rate)}</Text>
+                    <Text style={styles.compareCell}>
+                      {fmtPercent(headline.holdout?.churn_rate)}
+                    </Text>
+                  </View>
+
+                  <View style={styles.compareRow}>
+                    <Text style={[styles.compareCell, styles.compareKey]}>
+                      Opted out{"\n"}
+                      <Text style={styles.tileDef}>
+                        owners who switched messages off, as a share of the group
+                      </Text>
+                    </Text>
+                    <Text style={styles.compareCell}>{fmtPercent(headline.ai?.opt_out_rate)}</Text>
+                    <Text style={styles.compareCell}>
+                      {fmtPercent(headline.holdout?.opt_out_rate)}
+                    </Text>
+                  </View>
+
+                  <View style={styles.compareRow}>
+                    <Text style={[styles.compareCell, styles.compareKey]}>
+                      Worth per owner{"\n"}
+                      <Text style={styles.tileDef}>
+                        mean of a modelled lifetime-value estimate — a model's guess
+                      </Text>
+                    </Text>
+                    <Text style={styles.compareCell}>{fmtRupees(headline.ai?.lifetime_value)}</Text>
+                    <Text style={styles.compareCell}>
+                      {fmtRupees(headline.holdout?.lifetime_value)}
+                    </Text>
+                  </View>
+
+                  <View style={styles.divider} />
+                  <Text style={styles.cardTitle}>The difference, ORKION minus holdout</Text>
+                  <Text style={styles.muted}>
+                    Lapsed owners:{" "}
+                    {headline.delta?.churn_rate != null
+                      ? `${headline.delta.churn_rate <= 0 ? "" : "+"}${fmtPercent(
+                          headline.delta.churn_rate
+                        )} of the group`
+                      : "—"}
+                    {headline.delta?.churn_rate != null
+                      ? headline.delta.churn_rate <= 0
+                        ? " — fewer with ORKION"
+                        : " — more with ORKION"
+                      : ""}
+                  </Text>
+                  <Text style={styles.muted}>
+                    Opted out:{" "}
+                    {headline.delta?.opt_out_rate != null
+                      ? `${headline.delta.opt_out_rate <= 0 ? "" : "+"}${fmtPercent(
+                          headline.delta.opt_out_rate
+                        )} of the group`
+                      : "—"}
+                  </Text>
+                  <Text style={styles.muted}>
+                    Worth per owner:{" "}
+                    {headline.delta?.lifetime_value != null
+                      ? `${headline.delta.lifetime_value >= 0 ? "+" : "−"}${fmtRupees(
+                          Math.abs(headline.delta.lifetime_value)
+                        )}`
+                      : "—"}{" "}
+                    (modelled)
+                  </Text>
+                  {(headline.ai?.owners ?? 0) < 20 || (headline.holdout?.owners ?? 0) < 20 ? (
+                    <Text style={styles.footnote}>
+                      Both groups are small in this demo, so treat the gap as a direction of
+                      travel rather than a result.
+                    </Text>
+                  ) : null}
+                  {headline.holdout_assigned != null ? (
+                    <Text style={styles.footnote}>
+                      {headline.holdout_assigned} owners are held out of ORKION's messaging
+                      {headline.holdout_share != null
+                        ? ` — ${fmtPercent(headline.holdout_share)} of all owners`
+                        : ""}
+                      .
+                    </Text>
+                  ) : null}
+                </Card>
+              </>
+            ) : null}
+
+            {/* ------------------------------------------- the months */}
+            {months.length > 0 ? (
+              <>
+                <Text style={styles.sectionLabel}>Month by month</Text>
+                <Card style={{ gap: spacing.sm }}>
+                  <Text style={styles.footnote}>
+                    Lapsed owners as a share of ORKION's group, each month. A closed month is read
+                    back exactly as it was; an open one still moves.
+                  </Text>
+                  {months.map((row) => {
+                    const rate = row.figures?.ai?.churn_rate;
+                    const width = rate != null ? Math.max(2, (rate / worstChurn) * 100) : 0;
+                    return (
+                      <View key={row.period} style={styles.monthRow}>
+                        <Text style={styles.monthLabel}>{monthWord(row.period)}</Text>
+                        <View style={styles.bar}>
+                          <View style={[styles.barFill, { width: `${width}%` }]} />
+                        </View>
+                        <Text style={styles.monthValue}>
+                          {rate != null ? fmtPercent(rate) : "—"}
+                        </Text>
+                      </View>
+                    );
+                  })}
+                  <Text style={styles.footnote}>
+                    Owners counted each month:{" "}
+                    {months
+                      .map((m) => `${monthWord(m.period)} ${m.figures?.ai?.owners ?? 0}`)
+                      .join(" · ")}
+                  </Text>
+                </Card>
+              </>
+            ) : null}
+
+            {/* ------------------------------------------- the workshop */}
+            {serviceTotal > 0 ? (
+              <>
+                <Text style={styles.sectionLabel}>In the workshop</Text>
+                <Card style={{ gap: 4 }}>
+                  {Object.entries(service)
+                    .filter(([, count]) => count > 0)
+                    .map(([status, count]) => (
+                      <Text key={status} style={styles.muted}>
+                        {fmtLabel(status)}: {count} of {serviceTotal} jobs
+                      </Text>
+                    ))}
+                  <Text style={styles.footnote}>
+                    Every repair order this dealer has, by where it sits now.
+                  </Text>
+                </Card>
+              </>
+            ) : null}
+
+            {/* ------------------------------------------- the outbox */}
+            {outbox.length > 0 ? (
+              <>
+                <Text style={styles.sectionLabel}>Waiting to go out · {outbox.length}</Text>
+                {outbox.slice(0, 10).map((item) => (
+                  <Card key={item.id} style={{ gap: 6 }}>
+                    <Text style={styles.cardTitle}>{fmtLabel(item.channel)}</Text>
+                    <Text style={styles.muted}>{item.content}</Text>
+                    <TouchableOpacity
+                      style={styles.pill}
+                      disabled={busy === item.id}
+                      onPress={() => send(item)}
+                    >
+                      <Ionicons name="send-outline" size={14} color={colors.teal} />
+                      <Text style={styles.pillText}>
+                        {busy === item.id ? "Sending…" : "Send it now"}
+                      </Text>
+                    </TouchableOpacity>
+                  </Card>
+                ))}
+              </>
+            ) : null}
+
+            <Text style={styles.footnote}>
+              {me?.role_label ?? fmtLabel(me?.role)} view
+              {me?.store_name ? ` · ${me.store_name}` : ""}. Nothing on this screen is a target;
+              each figure says what it counts and over what window.
             </Text>
-          ) : (
-            outbox.map((item) => (
-              <View key={item.id} style={styles.outboxRow}>
-                <View style={styles.channelTag}>
-                  <Text style={styles.channelText}>{item.channel}</Text>
-                </View>
-                <Text style={styles.outboxContent} numberOfLines={2}>
-                  {item.content}
-                </Text>
-                <TouchableOpacity
-                  disabled={busy === item.id}
-                  onPress={() => send(item)}
-                  style={styles.sendBtn}
-                >
-                  <Text style={styles.sendText}>{busy === item.id ? "…" : "Send"}</Text>
-                </TouchableOpacity>
-              </View>
-            ))
-          )}
-        </Card>
+          </>
+        )}
       </ScrollView>
     </View>
   );
@@ -238,83 +516,79 @@ const styles = StyleSheet.create({
   topBar: {
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "space-between",
+    gap: spacing.sm,
     padding: spacing.md,
     paddingTop: 56,
     backgroundColor: colors.navBg,
     borderBottomWidth: 1,
-    borderBottomColor: "rgba(255,255,255,0.05)",
+    borderBottomColor: colors.cardBorder,
   },
   title: { ...typography.h2 },
   subtitle: { ...typography.caption, marginTop: 2 },
-  container: { padding: spacing.md, paddingBottom: spacing.xl, gap: spacing.md },
+  content: { padding: spacing.md, paddingBottom: spacing.xl, gap: spacing.sm },
+  sectionLabel: {
+    ...typography.small,
+    color: colors.textMuted,
+    fontWeight: "600",
+    textTransform: "uppercase",
+    letterSpacing: 1,
+    marginTop: spacing.sm,
+  },
+  cardTitle: { ...typography.body, fontWeight: "600" },
+  muted: { ...typography.small, lineHeight: 18 },
+  footnote: { ...typography.caption, lineHeight: 16 },
+  divider: { height: 1, backgroundColor: colors.cardBorder, marginVertical: 4 },
 
-  kpiGrid: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
-  kpiTile: {
-    width: "31.5%",
+  tileWrap: { gap: spacing.sm },
+  tile: {
     backgroundColor: colors.card,
-    borderRadius: radius.md,
     borderWidth: 1,
     borderColor: colors.cardBorder,
-    alignItems: "center",
-    paddingVertical: 14,
+    borderRadius: radius.lg,
+    padding: spacing.md,
   },
-  kpiVal: { fontSize: 19, fontWeight: "800" },
-  kpiLabel: { ...typography.caption, marginTop: 3, textAlign: "center" },
+  tileValue: { fontSize: 24, fontWeight: "800", color: colors.text },
+  tileLabel: { ...typography.body, fontWeight: "600", marginTop: 2 },
+  tileDef: { ...typography.caption, lineHeight: 15 },
 
-  sectionHead: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
-  sectionTitle: { ...typography.h3, marginBottom: spacing.sm },
-  sectionCount: { ...typography.small, color: colors.teal, fontWeight: "700" },
-  empty: { ...typography.small, color: colors.textMuted, lineHeight: 18 },
-
-  svcRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm, paddingVertical: 6 },
-  svcDot: { width: 8, height: 8, borderRadius: 4 },
-  svcLabel: { ...typography.body, flex: 1, textTransform: "capitalize" },
-  svcCount: { ...typography.body, fontWeight: "700" },
-
-  churnRow: {
+  compareHead: { flexDirection: "row", alignItems: "flex-end", gap: spacing.sm },
+  compareHeadText: { ...typography.small, color: colors.text, fontWeight: "700", textAlign: "right" },
+  compareRow: {
     flexDirection: "row",
-    alignItems: "center",
+    alignItems: "flex-start",
     gap: spacing.sm,
-    paddingVertical: 8,
     borderTopWidth: 1,
     borderTopColor: colors.cardBorder,
+    paddingTop: 6,
   },
-  churnName: { ...typography.body, fontWeight: "600" },
-  churnEmail: { ...typography.caption, marginTop: 1 },
-  riskWrap: { width: 70, alignItems: "flex-end" },
-  riskBar: {
-    width: "100%",
-    height: 5,
-    borderRadius: radius.full,
+  compareCell: { ...typography.small, color: colors.text, flex: 1, textAlign: "right" },
+  compareKey: { flex: 1.6, textAlign: "left", color: colors.textMuted },
+
+  monthRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
+  monthLabel: { ...typography.small, width: 70 },
+  monthValue: { ...typography.small, color: colors.text, width: 48, textAlign: "right" },
+  bar: {
+    flex: 1,
+    height: 8,
+    borderRadius: 4,
     backgroundColor: "rgba(255,255,255,0.08)",
     overflow: "hidden",
   },
-  riskFill: { height: "100%", borderRadius: radius.full },
-  riskText: { ...typography.caption, marginTop: 3 },
+  barFill: { height: "100%", backgroundColor: colors.teal, borderRadius: 4 },
 
-  outboxNote: { ...typography.caption, lineHeight: 16, marginBottom: spacing.sm },
-  outboxRow: {
+  retry: { flexDirection: "row", alignItems: "center", gap: 6, marginTop: spacing.sm },
+  retryText: { color: colors.teal, fontSize: 13, fontWeight: "600" },
+  pill: {
     flexDirection: "row",
     alignItems: "center",
-    gap: spacing.sm,
-    paddingVertical: 9,
-    borderTopWidth: 1,
-    borderTopColor: colors.cardBorder,
-  },
-  channelTag: {
-    paddingHorizontal: 7,
-    paddingVertical: 2,
-    borderRadius: radius.sm,
-    backgroundColor: `${colors.teal}18`,
-  },
-  channelText: { ...typography.caption, color: colors.teal, textTransform: "uppercase" },
-  outboxContent: { ...typography.small, color: colors.text, flex: 1, lineHeight: 17 },
-  sendBtn: {
+    alignSelf: "flex-start",
+    gap: 5,
+    paddingVertical: 6,
     paddingHorizontal: 11,
-    paddingVertical: 5,
-    borderRadius: radius.sm,
-    backgroundColor: colors.teal,
+    borderRadius: radius.full,
+    backgroundColor: `${colors.teal}14`,
+    borderWidth: 1,
+    borderColor: `${colors.teal}40`,
   },
-  sendText: { color: "#000", fontSize: 12, fontWeight: "700" },
+  pillText: { color: colors.teal, fontSize: 12, fontWeight: "600" },
 });

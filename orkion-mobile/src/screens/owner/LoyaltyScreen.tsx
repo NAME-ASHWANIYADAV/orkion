@@ -1,12 +1,22 @@
-import React, { useEffect, useState, useRef } from "react";
-import { View, Text, StyleSheet, ScrollView, Animated } from "react-native";
-import Svg, { Circle } from "react-native-svg";
+import React, { useCallback, useState } from "react";
+import {
+  View,
+  Text,
+  StyleSheet,
+  ScrollView,
+  RefreshControl,
+  TouchableOpacity,
+  Alert,
+} from "react-native";
+import { useFocusEffect, useNavigation } from "@react-navigation/native";
+import { Ionicons } from "@expo/vector-icons";
 import { loyalty } from "@/api";
-import type { LoyaltyData } from "@/api";
+import type { LedgerEntry, LoyaltyData } from "@/api";
 import Card from "@/components/Card";
 import Header from "@/components/Header";
 import Spinner from "@/components/Spinner";
-import { colors, spacing, radius } from "@/theme";
+import { colors, radius, spacing, typography } from "@/theme";
+import { fmtDate, fmtLabel } from "@/lib/format";
 
 const TIER_COLORS: Record<string, string> = {
   gold: colors.yellow,
@@ -14,167 +24,365 @@ const TIER_COLORS: Record<string, string> = {
   bronze: colors.orange,
 };
 
-const R = 70;
-const CIRCUMFERENCE = 2 * Math.PI * R;
+interface LedgerData {
+  points_balance: number;
+  lifetime_points: number;
+  earned: number;
+  spent: number;
+  count: number;
+  entries: LedgerEntry[];
+  earn_rules: Array<{ event_type: string; label: string; points: number }>;
+}
+
+interface BenefitsData {
+  tier: string;
+  benefits: string[];
+  all_tiers: Array<{ tier: string; at: number; benefits: string[] }>;
+  next_tier: string | null;
+  points_to_next_tier: number;
+  applies_to: string;
+}
 
 export default function LoyaltyScreen() {
-  const [data, setData] = useState<LoyaltyData | null>(null);
+  const navigation = useNavigation<any>();
+  const [me, setMe] = useState<LoyaltyData | null>(null);
+  const [ledger, setLedger] = useState<LedgerData | null>(null);
+  const [benefits, setBenefits] = useState<BenefitsData | null>(null);
   const [loading, setLoading] = useState(true);
-  const animValue = useRef(new Animated.Value(0)).current;
+  const [refreshing, setRefreshing] = useState(false);
 
-  useEffect(() => {
-    loyalty.getMe()
-      .then((d) => {
-        setData(d);
-        const pct = d.next_tier_threshold > 0
-          ? Math.min(1, (d.next_tier_threshold - d.points_to_next_tier) / d.next_tier_threshold)
-          : 0;
-        Animated.timing(animValue, {
-          toValue: pct,
-          duration: 1200,
-          useNativeDriver: false,
-        }).start();
-      })
-      .finally(() => setLoading(false));
+  const load = useCallback(async () => {
+    try {
+      const [m, l, b] = await Promise.all([
+        loyalty.me(),
+        loyalty.ledger(),
+        loyalty.benefits(),
+      ]);
+      setMe(m);
+      setLedger(l as LedgerData);
+      setBenefits(b as BenefitsData);
+    } catch (e: any) {
+      Alert.alert("Could not load loyalty", e?.message ?? "Please try again.");
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
   }, []);
 
-  if (loading) return <Spinner />;
-  if (!data) return null;
+  useFocusEffect(
+    useCallback(() => {
+      load();
+    }, [load])
+  );
 
-  const tierColor = TIER_COLORS[data.tier] ?? colors.orange;
+  if (loading) return <Spinner />;
+  if (!me) return null;
+
+  const tierColor = TIER_COLORS[me.tier] ?? colors.orange;
+  const pct = Math.max(0, Math.min(100, me.progress_pct ?? 0));
+  const entries = ledger?.entries ?? me.ledger ?? [];
 
   return (
-    <View style={{ flex: 1, backgroundColor: colors.midnight }}>
-      <Header title="Loyalty Rewards" />
-      <ScrollView contentContainerStyle={styles.content}>
-        {/* Ring card */}
-        <Card style={[styles.ringCard, { borderColor: `${tierColor}40` }]}>
-          <View style={styles.tierRow}>
-            <Text style={[styles.tierLabel, { color: tierColor }]}>
-              {data.tier.toUpperCase()} MEMBER
+    <View style={styles.flex}>
+      <Header
+        title="Loyalty"
+        subtitle="Every point, where it came from"
+        showBack={false}
+      />
+      <ScrollView
+        contentContainerStyle={styles.container}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={() => {
+              setRefreshing(true);
+              load();
+            }}
+            tintColor={colors.teal}
+          />
+        }
+      >
+        {/* ---------- Tier, balance, progress ---------- */}
+        <Card style={[styles.tierCard, { borderColor: `${tierColor}40` }]}>
+          <Text style={[styles.tierLabel, { color: tierColor }]}>
+            {me.tier.toUpperCase()} MEMBER
+          </Text>
+
+          <View style={styles.balanceRow}>
+            <Text style={styles.balanceBig}>
+              {me.points_balance.toLocaleString("en-IN")}
             </Text>
+            <Text style={styles.balanceUnit}>points to spend</Text>
           </View>
 
-          <View style={styles.ringWrap}>
-            <Svg width={180} height={180} viewBox="0 0 180 180">
-              {/* Background track */}
-              <Circle
-                cx={90} cy={90} r={R}
-                fill="none"
-                stroke="rgba(255,255,255,0.08)"
-                strokeWidth={12}
-                strokeLinecap="round"
-                rotation={-90}
-                origin="90, 90"
-              />
-              {/* Animated fill */}
-              <AnimatedCircle
-                cx={90} cy={90} r={R}
-                fill="none"
-                stroke={tierColor}
-                strokeWidth={12}
-                strokeLinecap="round"
-                rotation={-90}
-                origin="90, 90"
-                strokeDasharray={CIRCUMFERENCE}
-                animValue={animValue}
-                circumference={CIRCUMFERENCE}
-                tierColor={tierColor}
-              />
-            </Svg>
-            <View style={styles.ringCenter}>
-              <Text style={styles.pointsBig}>{data.points_balance.toLocaleString()}</Text>
-              <Text style={styles.pointsSub}>points</Text>
+          <View style={styles.statsRow}>
+            <View style={styles.stat}>
+              <Text style={styles.statVal}>
+                {me.lifetime_points.toLocaleString("en-IN")}
+              </Text>
+              <Text style={styles.statKey}>Lifetime</Text>
+            </View>
+            <View style={styles.statDivider} />
+            <View style={styles.stat}>
+              <Text style={styles.statVal}>
+                {me.points_last_12_months.toLocaleString("en-IN")}
+              </Text>
+              <Text style={styles.statKey}>Last 12 months</Text>
             </View>
           </View>
 
-          {data.next_tier && (
-            <Text style={styles.nextTierText}>
-              <Text style={{ color: tierColor }}>{data.points_to_next_tier.toLocaleString()} pts</Text>
-              {" "}to unlock{" "}
-              <Text style={{ color: colors.text, fontWeight: "600" }}>
-                {data.next_tier.charAt(0).toUpperCase() + data.next_tier.slice(1)}
+          {me.next_tier ? (
+            <View style={styles.progressWrap}>
+              <View style={styles.progressHead}>
+                <Text style={styles.progressFrom}>{fmtLabel(me.tier)}</Text>
+                <Text style={styles.progressTo}>{fmtLabel(me.next_tier)}</Text>
+              </View>
+              <View
+                style={styles.bar}
+                accessibilityRole="progressbar"
+                accessibilityLabel={`${pct} percent of the way to ${me.next_tier}`}
+              >
+                <View
+                  style={[styles.barFill, { width: `${pct}%`, backgroundColor: tierColor }]}
+                />
+              </View>
+              <Text style={styles.progressNote}>
+                {me.points_to_next_tier > 0
+                  ? `${me.points_to_next_tier.toLocaleString("en-IN")} points to ${fmtLabel(
+                      me.next_tier
+                    )}`
+                  : `You have reached ${fmtLabel(me.next_tier)}`}
+                {me.next_tier_at != null
+                  ? `, which starts at ${me.next_tier_at.toLocaleString("en-IN")} points`
+                  : ""}
+                .
               </Text>
+            </View>
+          ) : (
+            <Text style={styles.progressNote}>
+              This is the top tier. Nothing more to climb.
             </Text>
+          )}
+
+          <Text style={styles.basis}>{me.tier_basis}</Text>
+        </Card>
+
+        {/* ---------- The ledger: every point traceable ---------- */}
+        <Card>
+          <View style={styles.sectionHead}>
+            <Text style={styles.sectionTitle}>Your points, line by line</Text>
+            {ledger ? (
+              <Text style={styles.sectionCount}>
+                {ledger.count} {ledger.count === 1 ? "entry" : "entries"}
+              </Text>
+            ) : null}
+          </View>
+
+          {ledger ? (
+            <View style={styles.totalsRow}>
+              <View style={styles.total}>
+                <Text style={[styles.totalVal, { color: colors.teal }]}>
+                  +{ledger.earned.toLocaleString("en-IN")}
+                </Text>
+                <Text style={styles.totalKey}>Earned</Text>
+              </View>
+              <View style={styles.statDivider} />
+              <View style={styles.total}>
+                <Text style={[styles.totalVal, { color: colors.orange }]}>
+                  −{ledger.spent.toLocaleString("en-IN")}
+                </Text>
+                <Text style={styles.totalKey}>Spent</Text>
+              </View>
+            </View>
+          ) : null}
+
+          {entries.length === 0 ? (
+            <Text style={styles.emptyLedger}>
+              Nothing here yet. Points land when a workshop visit is closed, so your
+              first service will show up on this list.
+            </Text>
+          ) : (
+            entries.map((entry: LedgerEntry) => (
+              <View key={entry.id} style={styles.ledgerRow}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.ledgerDesc}>
+                    {entry.description || fmtLabel(entry.event_type)}
+                  </Text>
+                  <Text style={styles.ledgerMeta}>
+                    {fmtLabel(entry.event_type)} · {fmtDate(entry.created_at)}
+                  </Text>
+                </View>
+                <Text
+                  style={[
+                    styles.ledgerPts,
+                    { color: entry.points >= 0 ? colors.teal : colors.orange },
+                  ]}
+                >
+                  {entry.points >= 0 ? "+" : "−"}
+                  {Math.abs(entry.points).toLocaleString("en-IN")}
+                </Text>
+              </View>
+            ))
           )}
         </Card>
 
-        {/* Stats */}
-        <View style={styles.statsRow}>
-          <View style={styles.stat}>
-            <Text style={styles.statVal}>{data.lifetime_points.toLocaleString()}</Text>
-            <Text style={styles.statKey}>Lifetime</Text>
-          </View>
-          <View style={styles.statDivider} />
-          <View style={styles.stat}>
-            <Text style={styles.statVal}>{data.points_balance.toLocaleString()}</Text>
-            <Text style={styles.statKey}>Balance</Text>
-          </View>
-        </View>
+        {/* ---------- How you earn ---------- */}
+        {ledger?.earn_rules?.length ? (
+          <Card>
+            <Text style={styles.sectionTitle}>How you earn</Text>
+            {ledger.earn_rules.map((rule) => (
+              <View key={rule.event_type} style={styles.ruleRow}>
+                <Ionicons name="add-circle-outline" size={16} color={colors.teal} />
+                <Text style={styles.ruleLabel}>{rule.label}</Text>
+                <Text style={styles.rulePoints}>
+                  {rule.points > 0 ? "+" : ""}
+                  {rule.points.toLocaleString("en-IN")}
+                </Text>
+              </View>
+            ))}
+          </Card>
+        ) : null}
 
-        {/* Ledger */}
-        <Text style={styles.heading}>Recent Activity</Text>
-        {data.ledger.slice(0, 10).map((entry) => (
-          <Card key={entry.id} style={styles.ledgerItem}>
-            <View style={styles.ledgerRow}>
-              <Text style={styles.ledgerDesc}>{entry.description || entry.event_type.replace(/_/g, " ")}</Text>
-              <Text style={[styles.ledgerPts, { color: entry.points >= 0 ? colors.teal : colors.red }]}>
-                {entry.points >= 0 ? "+" : ""}{entry.points}
+        {/* ---------- Tier benefits ---------- */}
+        {benefits?.benefits?.length ? (
+          <Card>
+            <Text style={styles.sectionTitle}>
+              What {fmtLabel(benefits.tier)} gets you
+            </Text>
+            {benefits.benefits.map((b) => (
+              <View key={b} style={styles.benefitRow}>
+                <Ionicons name="checkmark-circle" size={16} color={colors.green} />
+                <Text style={styles.benefitText}>{b}</Text>
+              </View>
+            ))}
+            <View style={styles.appliedBox}>
+              <Ionicons name="information-circle-outline" size={15} color={colors.teal} />
+              <Text style={styles.appliedText}>
+                These are applied automatically when a visit is booked — you do not
+                need to ask for them. {benefits.applies_to}
               </Text>
             </View>
-            <Text style={styles.ledgerDate}>
-              {new Date(entry.created_at).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}
-            </Text>
           </Card>
-        ))}
+        ) : null}
+
+        {/* ---------- Rewards ---------- */}
+        <TouchableOpacity
+          onPress={() => navigation.navigate("Rewards")}
+          accessibilityRole="button"
+          accessibilityLabel="Open the rewards catalogue and spend your points"
+        >
+          <Card variant="highlight">
+            <View style={styles.rewardsRow}>
+              <Ionicons name="gift-outline" size={22} color={colors.teal} />
+              <View style={{ flex: 1 }}>
+                <Text style={styles.rewardsTitle}>Spend your points</Text>
+                <Text style={styles.rewardsBody}>
+                  The rewards catalogue, and the vouchers you already hold.
+                </Text>
+              </View>
+              <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
+            </View>
+          </Card>
+        </TouchableOpacity>
       </ScrollView>
     </View>
   );
 }
 
-// Animated SVG circle wrapper
-function AnimatedCircle({
-  animValue,
-  circumference,
-  tierColor,
-  ...props
-}: any) {
-  const strokeDashoffset = animValue.interpolate({
-    inputRange: [0, 1],
-    outputRange: [circumference, 0],
-  });
-  const AnimatedCircleNative = Animated.createAnimatedComponent(Circle);
-  return (
-    <AnimatedCircleNative
-      {...props}
-      strokeDashoffset={strokeDashoffset}
-    />
-  );
-}
-
 const styles = StyleSheet.create({
-  content: { padding: spacing.md, paddingBottom: 40 },
-  ringCard: { alignItems: "center", borderWidth: 1 },
-  tierRow: { marginBottom: spacing.sm },
+  flex: { flex: 1, backgroundColor: colors.midnight },
+  container: { padding: spacing.md, paddingBottom: spacing.xl, gap: spacing.md },
+
+  tierCard: { borderWidth: 1 },
   tierLabel: { fontSize: 12, fontWeight: "700", letterSpacing: 2 },
-  ringWrap: { position: "relative", width: 180, height: 180, justifyContent: "center", alignItems: "center" },
-  ringCenter: { position: "absolute", alignItems: "center" },
-  pointsBig: { color: colors.text, fontSize: 32, fontWeight: "800" },
-  pointsSub: { color: colors.textMuted, fontSize: 12, marginTop: 2 },
-  nextTierText: { color: colors.textMuted, fontSize: 13, marginTop: spacing.sm, textAlign: "center" },
+  balanceRow: { flexDirection: "row", alignItems: "flex-end", gap: spacing.sm, marginTop: spacing.sm },
+  balanceBig: { color: colors.text, fontSize: 34, fontWeight: "800" },
+  balanceUnit: { ...typography.small, marginBottom: 6 },
+
   statsRow: {
-    flexDirection: "row", backgroundColor: colors.card,
-    borderRadius: radius.lg, borderWidth: 1, borderColor: colors.cardBorder,
-    marginVertical: spacing.sm,
+    flexDirection: "row",
+    marginTop: spacing.md,
+    borderRadius: radius.md,
+    backgroundColor: "rgba(255,255,255,0.04)",
   },
-  stat: { flex: 1, alignItems: "center", padding: spacing.md },
-  statVal: { color: colors.text, fontSize: 20, fontWeight: "700" },
-  statKey: { color: colors.textMuted, fontSize: 11, marginTop: 2 },
+  stat: { flex: 1, alignItems: "center", paddingVertical: spacing.sm },
+  statVal: { color: colors.text, fontSize: 18, fontWeight: "700" },
+  statKey: { ...typography.caption, marginTop: 2 },
   statDivider: { width: 1, backgroundColor: "rgba(255,255,255,0.08)", marginVertical: spacing.sm },
-  heading: { color: colors.textMuted, fontSize: 14, fontWeight: "600", marginBottom: spacing.sm, marginTop: spacing.sm },
-  ledgerItem: { marginBottom: spacing.sm - 4 },
-  ledgerRow: { flexDirection: "row", justifyContent: "space-between" },
-  ledgerDesc: { color: colors.text, fontSize: 13, flex: 1, textTransform: "capitalize" },
-  ledgerPts: { fontSize: 14, fontWeight: "700" },
-  ledgerDate: { color: colors.textFaint, fontSize: 11, marginTop: 3 },
+
+  progressWrap: { marginTop: spacing.md },
+  progressHead: { flexDirection: "row", justifyContent: "space-between" },
+  progressFrom: { ...typography.caption },
+  progressTo: { ...typography.caption },
+  bar: {
+    height: 8,
+    borderRadius: radius.full,
+    backgroundColor: "rgba(255,255,255,0.08)",
+    marginTop: 4,
+    overflow: "hidden",
+  },
+  barFill: { height: "100%", borderRadius: radius.full },
+  progressNote: { ...typography.small, marginTop: spacing.sm, lineHeight: 18 },
+  basis: { ...typography.caption, marginTop: spacing.sm, lineHeight: 16 },
+
+  sectionHead: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+  },
+  sectionTitle: { ...typography.h3, marginBottom: spacing.md },
+  sectionCount: { ...typography.caption, marginBottom: spacing.md },
+
+  totalsRow: {
+    flexDirection: "row",
+    borderRadius: radius.md,
+    backgroundColor: "rgba(255,255,255,0.04)",
+    marginBottom: spacing.md,
+  },
+  total: { flex: 1, alignItems: "center", paddingVertical: spacing.sm },
+  totalVal: { fontSize: 16, fontWeight: "700" },
+  totalKey: { ...typography.caption, marginTop: 2 },
+
+  emptyLedger: { ...typography.body, color: colors.textMuted, lineHeight: 20 },
+  ledgerRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.sm,
+    paddingVertical: spacing.sm,
+    borderTopWidth: 1,
+    borderTopColor: colors.cardBorder,
+  },
+  ledgerDesc: { ...typography.body, lineHeight: 19 },
+  ledgerMeta: { ...typography.caption, marginTop: 2 },
+  ledgerPts: { fontSize: 15, fontWeight: "700" },
+
+  ruleRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.sm,
+    paddingVertical: 6,
+  },
+  ruleLabel: { ...typography.body, flex: 1, lineHeight: 19 },
+  rulePoints: { ...typography.body, color: colors.teal, fontWeight: "700" },
+
+  benefitRow: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: spacing.sm,
+    marginBottom: spacing.sm,
+  },
+  benefitText: { ...typography.body, flex: 1, lineHeight: 19 },
+  appliedBox: {
+    flexDirection: "row",
+    gap: 6,
+    padding: spacing.sm,
+    backgroundColor: `${colors.teal}12`,
+    borderRadius: radius.sm,
+    marginTop: spacing.xs,
+  },
+  appliedText: { ...typography.small, color: colors.text, flex: 1, lineHeight: 18 },
+
+  rewardsRow: { flexDirection: "row", alignItems: "center", gap: spacing.md },
+  rewardsTitle: { ...typography.h3, color: colors.teal },
+  rewardsBody: { ...typography.small, marginTop: 2, lineHeight: 17 },
 });

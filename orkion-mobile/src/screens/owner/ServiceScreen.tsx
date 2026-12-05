@@ -1,164 +1,499 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import {
-  View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert,
+  View,
+  Text,
+  StyleSheet,
+  ScrollView,
+  TouchableOpacity,
+  TextInput,
+  RefreshControl,
+  Linking,
+  Alert,
 } from "react-native";
+import { useFocusEffect, useNavigation } from "@react-navigation/native";
 import { Ionicons } from "@expo/vector-icons";
-import { vehicles, service } from "@/api";
-import type { Vehicle, Appointment } from "@/api";
+import { ApiError, loyalty, service, vehicles } from "@/api";
+import type { AppointmentSummary, Slot, StoreInfo, Vehicle } from "@/api";
 import Card from "@/components/Card";
 import Header from "@/components/Header";
 import Button from "@/components/Button";
 import Spinner from "@/components/Spinner";
-import { colors, spacing, radius } from "@/theme";
+import ServerBanner from "@/components/ServerBanner";
+import SlotPicker from "@/components/SlotPicker";
+import { useI18n } from "@/i18n";
+import { fmtDate, fmtDayMonth, fmtLabel, fmtTime } from "@/lib/format";
+import { colors, radius, spacing, typography } from "@/theme";
 
-const SERVICE_TYPES = [
-  { key: "periodic_maintenance", label: "Periodic Service", icon: "construct-outline" },
-  { key: "repair", label: "Repair", icon: "build-outline" },
-  { key: "inspection", label: "Inspection", icon: "search-outline" },
-  { key: "battery", label: "Battery Check", icon: "battery-charging-outline" },
-  { key: "tyre", label: "Tyre Service", icon: "disc-outline" },
+/**
+ * Booking a service.
+ *
+ * What the audit found here: no time slot, no store, no way to move or cancel,
+ * a second booking for the same day going through, and a confirmation that
+ * listed only vehicle, service and date. The store, the real workshop board,
+ * the tier benefits and the duplicate guard all come from the server now, and
+ * a booking ends on the appointment screen rather than in a toast.
+ */
+
+const SERVICE_TYPES: Array<{ key: string; label: string; icon: string; hint: string }> = [
+  {
+    key: "routine",
+    label: "Routine service",
+    icon: "construct-outline",
+    hint: "The scheduled visit for your car",
+  },
+  {
+    key: "repair",
+    label: "Repair",
+    icon: "build-outline",
+    hint: "Something is not working as it should",
+  },
+  {
+    key: "inspection",
+    label: "Inspection",
+    icon: "search-outline",
+    hint: "A look over the car with no work booked",
+  },
+  {
+    key: "recall",
+    label: "Safety recall",
+    icon: "shield-checkmark-outline",
+    hint: "Work the manufacturer pays for",
+  },
 ];
 
-function getNextDates(count: number): string[] {
-  const dates: string[] = [];
-  const today = new Date();
-  for (let i = 1; dates.length < count; i++) {
-    const d = new Date(today);
-    d.setDate(today.getDate() + i);
-    if (d.getDay() !== 0) dates.push(d.toISOString().split("T")[0]);
-  }
-  return dates;
+const LIVE_STATUSES = ["pending", "confirmed"];
+
+function vehicleLabel(v: Vehicle): string {
+  const m = v.vehicle_model;
+  if (!m) return v.reg_number ?? v.vin;
+  return [m.make, m.model, m.variant].filter(Boolean).join(" ");
 }
 
-type Step = "vehicle" | "type" | "date" | "confirm" | "done";
-
 export default function ServiceScreen() {
-  const [step, setStep] = useState<Step>("vehicle");
-  const [vehicleList, setVehicleList] = useState<Vehicle[]>([]);
-  const [selectedVehicle, setSelectedVehicle] = useState<Vehicle | null>(null);
-  const [selectedType, setSelectedType] = useState("");
-  const [selectedDate, setSelectedDate] = useState("");
-  const [booking, setBooking] = useState<Appointment | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [submitting, setSubmitting] = useState(false);
+  const navigation = useNavigation<any>();
+  const { t } = useI18n();
 
-  const availableDates = getNextDates(7);
+  const [vehicleList, setVehicleList] = useState<Vehicle[]>([]);
+  const [vehicleId, setVehicleId] = useState<string | null>(null);
+  const [store, setStore] = useState<StoreInfo | null>(null);
+  const [slots, setSlots] = useState<Slot[]>([]);
+  const [slotId, setSlotId] = useState<string | null>(null);
+  const [serviceType, setServiceType] = useState("routine");
+  const [notes, setNotes] = useState("");
+  const [tier, setTier] = useState<string | null>(null);
+  const [tierBenefits, setTierBenefits] = useState<string[]>([]);
+  const [appointments, setAppointments] = useState<AppointmentSummary[]>([]);
+
+  const [loading, setLoading] = useState(true);
+  const [slotsLoading, setSlotsLoading] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  /** The 409 case: a visit is already booked within a week of the chosen day. */
+  const [clash, setClash] = useState<{ detail: string; appointmentId: string | null } | null>(null);
+
+  const selectedVehicle = vehicleList.find((v) => v.id === vehicleId) ?? null;
+  const selectedSlot = slots.find((s) => s.slot_id === slotId) ?? null;
+
+  /* ----------------------------------------------------------------- load */
 
   useEffect(() => {
-    vehicles.list().then(setVehicleList).finally(() => setLoading(false));
+    (async () => {
+      try {
+        const vs = await vehicles.list();
+        setVehicleList(vs);
+        setVehicleId(vs.length > 0 ? vs[0].id : null);
+      } catch (e: any) {
+        setNotice(e?.message ?? "We could not load your cars.");
+      } finally {
+        setLoading(false);
+      }
+      try {
+        const ben = await loyalty.benefits();
+        setTier(ben.tier);
+        setTierBenefits(ben.benefits ?? []);
+      } catch {
+        // Booking must not depend on rewards loading.
+      }
+    })();
   }, []);
 
-  const handleBook = async () => {
-    if (!selectedVehicle) return;
-    setSubmitting(true);
+  const loadSlots = useCallback(async (id: string) => {
+    setSlotsLoading(true);
     try {
-      const appt = await service.book({
-        vehicle_id: selectedVehicle.id,
-        service_type: selectedType,
-        preferred_date: selectedDate,
-      });
-      setBooking(appt);
-      setStep("done");
+      const data = await service.slots(id);
+      setStore(data.store);
+      setSlots(data.slots);
+      setSlotId((current) =>
+        current && data.slots.some((s) => s.slot_id === current) ? current : null
+      );
+      setNotice(null);
     } catch (e: any) {
-      Alert.alert("Booking failed", e.message);
+      setNotice(e?.message ?? "We could not load free times.");
+    } finally {
+      setSlotsLoading(false);
+    }
+  }, []);
+
+  const loadAppointments = useCallback(async () => {
+    try {
+      setAppointments(await service.myAppointments());
+    } catch {
+      // The booking form still works without the list below it.
+    }
+  }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      loadAppointments();
+      if (vehicleId) loadSlots(vehicleId);
+    }, [loadAppointments, loadSlots, vehicleId])
+  );
+
+  const refresh = async () => {
+    setRefreshing(true);
+    await Promise.all([loadAppointments(), vehicleId ? loadSlots(vehicleId) : Promise.resolve()]);
+    setRefreshing(false);
+  };
+
+  const openMaps = (url?: string | null) => {
+    if (!url) return;
+    Linking.openURL(url).catch(() =>
+      Alert.alert("Could not open Maps", "No maps app answered on this phone.")
+    );
+  };
+
+  /* -------------------------------------------------------------- booking */
+
+  /** 409 means a live visit already exists. Find it so we can open it. */
+  const findLiveAppointment = async (preferredDate: string | null): Promise<string | null> => {
+    try {
+      const list = await service.myAppointments();
+      const live = list.filter((a) => LIVE_STATUSES.includes(a.status));
+      if (live.length === 0) return null;
+      if (!preferredDate) return live[0].id;
+      const target = new Date(`${preferredDate}T00:00:00`).getTime();
+      const away = (a: AppointmentSummary) =>
+        a.appointment_date
+          ? Math.abs(new Date(`${a.appointment_date}T00:00:00`).getTime() - target)
+          : Number.MAX_SAFE_INTEGER;
+      return [...live].sort((a, b) => away(a) - away(b))[0].id;
+    } catch {
+      return null;
+    }
+  };
+
+  const handleClash = async (message: string, preferredDate: string | null) => {
+    // The server sends a detail object; the client flattens it, so the id can
+    // be in the message or not there at all. Either way we go and find it.
+    let detail = t("service.duplicate");
+    let appointmentId: string | null = null;
+    try {
+      const parsed = JSON.parse(message);
+      if (parsed && typeof parsed === "object") {
+        if (typeof parsed.message === "string") detail = parsed.message;
+        if (typeof parsed.appointment_id === "string") appointmentId = parsed.appointment_id;
+      }
+    } catch {
+      if (message && !/^HTTP \d+$/.test(message)) detail = message;
+    }
+    if (!appointmentId) appointmentId = await findLiveAppointment(preferredDate);
+    setClash({ detail, appointmentId });
+  };
+
+  const book = async () => {
+    if (!selectedVehicle || !selectedSlot?.date) return;
+    setSubmitting(true);
+    setClash(null);
+    try {
+      const appointment = await service.book({
+        vehicle_id: selectedVehicle.id,
+        service_type: serviceType,
+        preferred_date: selectedSlot.date,
+        slot_id: selectedSlot.slot_id,
+        ...(notes.trim() ? { notes: notes.trim() } : {}),
+      });
+      setNotes("");
+      setSlotId(null);
+      await loadAppointments();
+      navigation.navigate("Appointment", {
+        appointmentId: appointment.id,
+        remindersCancelled: appointment.reminders_cancelled,
+      });
+    } catch (e: any) {
+      if (e instanceof ApiError && e.status === 409) {
+        await handleClash(e.message ?? "", selectedSlot.date);
+      } else {
+        Alert.alert("We could not book that", e?.message ?? "Please try again in a moment.");
+      }
     } finally {
       setSubmitting(false);
     }
   };
 
+  /* --------------------------------------------------------------- render */
+
   if (loading) return <Spinner />;
 
+  const typeMeta = SERVICE_TYPES.find((s) => s.key === serviceType);
+
   return (
-    <View style={{ flex: 1, backgroundColor: colors.midnight }}>
-      <Header title="Book a Service" subtitle={`Step: ${step}`} />
-      <ScrollView contentContainerStyle={styles.content}>
+    <View style={styles.flex}>
+      <Header title={t("service.book")} showBack={false} />
+      <ServerBanner />
+      <ScrollView
+        contentContainerStyle={styles.content}
+        keyboardShouldPersistTaps="handled"
+        refreshControl={
+          <RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.teal} />
+        }
+      >
+        {notice ? (
+          <Card variant="danger" style={styles.block}>
+            <Text style={styles.body}>{notice}</Text>
+          </Card>
+        ) : null}
 
-        {/* Step: select vehicle */}
-        {step === "vehicle" && (
-          <>
-            <Text style={styles.stepTitle}>Select your vehicle</Text>
-            {vehicleList.map((v) => (
-              <TouchableOpacity key={v.id} onPress={() => { setSelectedVehicle(v); setStep("type"); }}>
-                <Card style={[styles.option, selectedVehicle?.id === v.id && styles.optionActive]}>
-                  <Text style={styles.optionTitle}>{v.vehicle_model?.make} {v.vehicle_model?.model} {v.vehicle_model?.year}</Text>
-                  <Text style={styles.optionSub}>{v.reg_number || v.vin}</Text>
-                </Card>
-              </TouchableOpacity>
-            ))}
-          </>
-        )}
+        {vehicleList.length === 0 ? (
+          <Card style={styles.block}>
+            <Text style={styles.body}>
+              There is no car on your account yet, so there is nothing to book. Ask us in chat and
+              we will add it.
+            </Text>
+          </Card>
+        ) : null}
 
-        {/* Step: service type */}
-        {step === "type" && (
-          <>
-            <Text style={styles.stepTitle}>What type of service?</Text>
-            {SERVICE_TYPES.map((t) => (
-              <TouchableOpacity key={t.key} onPress={() => { setSelectedType(t.key); setStep("date"); }}>
-                <Card style={[styles.option, selectedType === t.key && styles.optionActive]}>
-                  <View style={styles.serviceRow}>
-                    <Ionicons name={t.icon as any} size={20} color={colors.teal} />
-                    <Text style={styles.serviceLabel}>{t.label}</Text>
+        {/* The store this booking is at, with directions. */}
+        {store ? (
+          <Card style={styles.block}>
+            <Text style={styles.label}>Your service centre</Text>
+            <Text style={styles.storeName}>{store.name}</Text>
+            {store.address ? <Text style={styles.body}>{store.address}</Text> : null}
+            {store.city ? <Text style={styles.muted}>{store.city}</Text> : null}
+            <Text style={styles.muted}>
+              {store.drive_minutes != null
+                ? `About ${store.drive_minutes} minutes from your address`
+                : "We do not know how far this is from your address yet"}
+            </Text>
+            <Button
+              label={t("service.openMaps")}
+              variant="secondary"
+              onPress={() => openMaps(store.maps_url)}
+              style={styles.mapsBtn}
+            />
+          </Card>
+        ) : null}
+
+        {/* Which car, when there is more than one. */}
+        {vehicleList.length > 1 ? (
+          <View style={styles.block}>
+            <Text style={styles.sectionTitle}>Which car</Text>
+            {vehicleList.map((v) => {
+              const active = v.id === vehicleId;
+              return (
+                <TouchableOpacity
+                  key={v.id}
+                  onPress={() => {
+                    setVehicleId(v.id);
+                    setSlotId(null);
+                    setClash(null);
+                  }}
+                  activeOpacity={0.8}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: active }}
+                  accessibilityLabel={`Book for ${vehicleLabel(v)}`}
+                >
+                  <Card style={[styles.option, active && styles.optionActive]}>
+                    <Text style={styles.optionTitle}>{vehicleLabel(v)}</Text>
+                    <Text style={styles.muted}>{v.reg_number ?? v.vin}</Text>
+                  </Card>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        ) : null}
+
+        {/* What kind of visit. */}
+        <View style={styles.block}>
+          <Text style={styles.sectionTitle}>What do you need</Text>
+          {SERVICE_TYPES.map((s) => {
+            const active = s.key === serviceType;
+            return (
+              <TouchableOpacity
+                key={s.key}
+                onPress={() => {
+                  setServiceType(s.key);
+                  setClash(null);
+                }}
+                activeOpacity={0.8}
+                accessibilityRole="button"
+                accessibilityState={{ selected: active }}
+                accessibilityLabel={`${s.label}. ${s.hint}`}
+              >
+                <Card style={[styles.option, active && styles.optionActive]}>
+                  <View style={styles.row}>
+                    <Ionicons
+                      name={s.icon as any}
+                      size={20}
+                      color={active ? colors.teal : colors.textMuted}
+                    />
+                    <View style={styles.flex1}>
+                      <Text style={styles.optionTitle}>{s.label}</Text>
+                      <Text style={styles.muted}>{s.hint}</Text>
+                    </View>
+                    {active ? (
+                      <Ionicons name="checkmark-circle" size={18} color={colors.teal} />
+                    ) : null}
                   </View>
                 </Card>
               </TouchableOpacity>
+            );
+          })}
+        </View>
+
+        {/* The real date and time. */}
+        <View style={styles.block}>
+          <Text style={styles.sectionTitle}>{t("service.slots")}</Text>
+          <SlotPicker
+            slots={slots}
+            value={slotId}
+            loading={slotsLoading}
+            onChange={(id) => {
+              setSlotId(id);
+              setClash(null);
+            }}
+          />
+        </View>
+
+        <View style={styles.block}>
+          <Text style={styles.sectionTitle}>Anything we should know</Text>
+          <TextInput
+            value={notes}
+            onChangeText={setNotes}
+            placeholder="A noise, a warning light, or a request. Optional."
+            placeholderTextColor={colors.textFaint}
+            multiline
+            style={styles.input}
+            accessibilityLabel="Notes for the workshop"
+          />
+        </View>
+
+        {/* The confirmation, with what the tier earns on this visit. */}
+        {selectedVehicle && selectedSlot ? (
+          <Card variant="highlight" style={styles.block}>
+            <Text style={styles.sectionTitle}>Before you confirm</Text>
+            {[
+              ["Car", vehicleLabel(selectedVehicle)],
+              ["Service", typeMeta?.label ?? fmtLabel(serviceType)],
+              ["Date", fmtDate(selectedSlot.date)],
+              ["Time", fmtTime(selectedSlot.time)],
+              ["Where", store?.name ?? "Your service centre"],
+            ].map(([k, v]) => (
+              <View key={k} style={styles.summaryRow}>
+                <Text style={styles.label}>{k}</Text>
+                <Text style={styles.summaryValue}>{v}</Text>
+              </View>
             ))}
-            <Button label="Back" variant="ghost" onPress={() => setStep("vehicle")} style={{ marginTop: spacing.sm }} />
-          </>
-        )}
 
-        {/* Step: pick date */}
-        {step === "date" && (
-          <>
-            <Text style={styles.stepTitle}>Choose a date</Text>
-            <View style={styles.dateGrid}>
-              {availableDates.map((d) => (
-                <TouchableOpacity
-                  key={d}
-                  onPress={() => { setSelectedDate(d); setStep("confirm"); }}
-                  style={[styles.datePill, selectedDate === d && styles.datePillActive]}
-                >
-                  <Text style={[styles.datePillText, selectedDate === d && styles.datePillTextActive]}>
-                    {new Date(d).toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short" })}
-                  </Text>
-                </TouchableOpacity>
-              ))}
-            </View>
-            <Button label="Back" variant="ghost" onPress={() => setStep("type")} style={{ marginTop: spacing.sm }} />
-          </>
-        )}
-
-        {/* Step: confirm */}
-        {step === "confirm" && selectedVehicle && (
-          <>
-            <Text style={styles.stepTitle}>Confirm booking</Text>
-            <Card variant="highlight">
-              {[
-                ["Vehicle", `${selectedVehicle.vehicle_model?.make} ${selectedVehicle.vehicle_model?.model}`],
-                ["Service", SERVICE_TYPES.find((t) => t.key === selectedType)?.label || selectedType],
-                ["Date", new Date(selectedDate).toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long", year: "numeric" })],
-              ].map(([k, v]) => (
-                <View key={k} style={styles.confirmRow}>
-                  <Text style={styles.confirmKey}>{k}</Text>
-                  <Text style={styles.confirmVal}>{v}</Text>
-                </View>
-              ))}
-            </Card>
-            <Button label="Confirm Booking" onPress={handleBook} loading={submitting} style={{ marginTop: spacing.md }} />
-            <Button label="Back" variant="ghost" onPress={() => setStep("date")} style={{ marginTop: spacing.sm }} />
-          </>
-        )}
-
-        {/* Step: done */}
-        {step === "done" && booking && (
-          <Card variant="highlight" style={{ alignItems: "center", gap: spacing.sm }}>
-            <Ionicons name="checkmark-circle" size={48} color={colors.teal} />
-            <Text style={styles.doneTitle}>Booking Confirmed!</Text>
-            <Text style={styles.doneId}>ID: {booking.id.slice(0, 8).toUpperCase()}</Text>
-            <Text style={styles.doneSub}>
-              {new Date(booking.appointment_date).toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long" })}
+            <Text style={[styles.sectionTitle, styles.benefitsTitle]}>
+              {t("service.benefits")}
+              {tier ? ` (${fmtLabel(tier)})` : ""}
             </Text>
-            <Button label="Done" onPress={() => setStep("vehicle")} style={{ marginTop: spacing.sm, width: "100%" }} />
+            {tierBenefits.length > 0 ? (
+              tierBenefits.map((b) => (
+                <View key={b} style={styles.row}>
+                  <Ionicons name="checkmark" size={15} color={colors.teal} />
+                  <Text style={[styles.body, styles.flex1]}>{b}</Text>
+                </View>
+              ))
+            ) : (
+              <Text style={styles.muted}>
+                Your tier adds nothing to this visit. Rewards shows how the next tier works.
+              </Text>
+            )}
           </Card>
+        ) : null}
+
+        {/* The duplicate guard, in plain words, with a way to the real one. */}
+        {clash ? (
+          <Card variant="danger" style={styles.block}>
+            <View style={styles.row}>
+              <Ionicons name="alert-circle-outline" size={20} color={colors.red} />
+              <Text style={[styles.body, styles.flex1]}>{clash.detail}</Text>
+            </View>
+            <Text style={styles.muted}>
+              A second visit within a week of one you already have is the same visit, so we have
+              not booked another.
+            </Text>
+            {clash.appointmentId ? (
+              <Button
+                label="Open that booking"
+                onPress={() =>
+                  navigation.navigate("Appointment", { appointmentId: clash.appointmentId })
+                }
+                style={styles.mapsBtn}
+              />
+            ) : (
+              <Text style={styles.muted}>
+                We could not find it to open. Pull down to refresh and it will be in the list
+                below.
+              </Text>
+            )}
+          </Card>
+        ) : null}
+
+        <Button
+          label="Confirm booking"
+          onPress={book}
+          loading={submitting}
+          disabled={!selectedVehicle || !selectedSlot}
+          style={styles.block}
+        />
+        {!selectedSlot ? (
+          <Text style={styles.muted}>Pick a day and a time to confirm.</Text>
+        ) : null}
+
+        {/* Your bookings. Tapping one opens it instead of starting over. */}
+        <Text style={[styles.sectionTitle, styles.listTitle]}>Your bookings</Text>
+        {appointments.length === 0 ? (
+          <Card>
+            <Text style={styles.muted}>
+              You have no bookings yet. The one you make will show here.
+            </Text>
+          </Card>
+        ) : (
+          appointments.map((a) => (
+            <TouchableOpacity
+              key={a.id}
+              onPress={() => navigation.navigate("Appointment", { appointmentId: a.id })}
+              activeOpacity={0.8}
+              accessibilityRole="button"
+              accessibilityLabel={`Open the booking on ${fmtDate(a.appointment_date)}`}
+            >
+              <Card style={styles.option}>
+                <View style={styles.row}>
+                  <View style={styles.flex1}>
+                    <Text style={styles.optionTitle}>
+                      {fmtLabel(a.service_type ?? "Service")} on {fmtDayMonth(a.appointment_date)}
+                    </Text>
+                    <Text style={styles.muted}>
+                      {fmtDate(a.appointment_date)}
+                      {a.slot_time ? ` at ${fmtTime(a.slot_time)}` : ""}
+                    </Text>
+                    {a.leave_by_time ? (
+                      <Text style={styles.muted}>
+                        {t("service.leaveBy", { time: fmtTime(a.leave_by_time) })}
+                      </Text>
+                    ) : null}
+                  </View>
+                  <View style={styles.pill}>
+                    <Text style={styles.pillText}>{fmtLabel(a.status)}</Text>
+                  </View>
+                  <Ionicons name="chevron-forward" size={18} color={colors.textFaint} />
+                </View>
+              </Card>
+            </TouchableOpacity>
+          ))
         )}
       </ScrollView>
     </View>
@@ -166,30 +501,49 @@ export default function ServiceScreen() {
 }
 
 const styles = StyleSheet.create({
-  content: { padding: spacing.md, paddingBottom: 40 },
-  stepTitle: { color: colors.text, fontSize: 17, fontWeight: "700", marginBottom: spacing.md },
+  flex: { flex: 1, backgroundColor: colors.midnight },
+  flex1: { flex: 1 },
+  content: { padding: spacing.md, paddingBottom: 48, gap: spacing.sm },
+  block: { marginTop: spacing.md },
+  row: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
+  sectionTitle: { ...typography.h3, marginBottom: spacing.sm },
+  listTitle: { marginTop: spacing.lg },
+  benefitsTitle: { marginTop: spacing.md },
+  label: { ...typography.small },
+  body: { ...typography.body, lineHeight: 20 },
+  muted: { ...typography.small, lineHeight: 18 },
+  storeName: { ...typography.h3, marginBottom: 2 },
+  mapsBtn: { marginTop: spacing.md },
   option: { marginBottom: spacing.sm },
-  optionActive: { borderColor: `${colors.teal}60`, backgroundColor: `${colors.teal}08` },
-  optionTitle: { color: colors.text, fontWeight: "600", fontSize: 15 },
-  optionSub: { color: colors.textMuted, fontSize: 12, marginTop: 2 },
-  serviceRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
-  serviceLabel: { color: colors.text, fontSize: 15 },
-  dateGrid: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
-  datePill: {
+  optionActive: { borderColor: colors.teal, backgroundColor: `${colors.teal}10` },
+  optionTitle: { ...typography.body, fontWeight: "600" },
+  summaryRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    gap: spacing.md,
+    paddingVertical: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: "rgba(255,255,255,0.06)",
+  },
+  summaryValue: { ...typography.body, fontWeight: "600", flex: 1, textAlign: "right" },
+  input: {
+    ...typography.body,
     backgroundColor: "rgba(255,255,255,0.06)",
     borderRadius: radius.md,
     borderWidth: 1,
     borderColor: colors.cardBorder,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
+    padding: spacing.sm,
+    minHeight: 76,
+    textAlignVertical: "top",
   },
-  datePillActive: { backgroundColor: `${colors.teal}20`, borderColor: `${colors.teal}60` },
-  datePillText: { color: colors.textMuted, fontSize: 13 },
-  datePillTextActive: { color: colors.teal, fontWeight: "600" },
-  confirmRow: { flexDirection: "row", justifyContent: "space-between", paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: "rgba(255,255,255,0.06)" },
-  confirmKey: { color: colors.textMuted, fontSize: 13 },
-  confirmVal: { color: colors.text, fontSize: 13, fontWeight: "600", flex: 1, textAlign: "right" },
-  doneTitle: { color: colors.teal, fontSize: 20, fontWeight: "700" },
-  doneId: { color: colors.text, fontFamily: "monospace", fontSize: 15, fontWeight: "600" },
-  doneSub: { color: colors.textMuted, fontSize: 14 },
+  pill: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: radius.full,
+    backgroundColor: `${colors.teal}20`,
+    borderWidth: 1,
+    borderColor: `${colors.teal}40`,
+  },
+  pillText: { ...typography.caption, color: colors.teal, fontWeight: "600" },
 });

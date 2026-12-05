@@ -786,29 +786,12 @@ export const documents = {
     }>(`/api/v1/documents/${id}/renew`),
   confirm: (id: string, data: { doc_number?: string; issuer?: string; expiry_date?: string }) =>
     patch(`/api/v1/documents/${id}`, { ...data, verified: true }),
-  upload: (data: {
-    doc_type: string;
-    vehicle_id?: string;
-    issuer?: string;
-    doc_number?: string;
-    expiry_date?: string;
-    file_name?: string;
-  }) => post("/api/v1/documents/upload", data),
-  uploadForVehicle: (
-    vehicleId: string,
-    data: {
-      doc_type: string;
-      issuer?: string;
-      doc_number?: string;
-      expiry_date?: string;
-      file_name?: string;
-    },
-  ) => post(`/api/v1/documents/vehicle/${vehicleId}/upload`, data),
+  // Uploading is deliberately not here: both upload endpoints take multipart
+  // with a real file, which this JSON helper cannot send. DocumentsScreen
+  // builds the FormData itself with API_URL and the owner token.
   /** Removes the owner's own paper. The backend keeps the audit trail. */
   delete: (id: string) =>
-    request<{ deleted: boolean; document_id: string }>(`/api/v1/documents/${id}`, "owner", {
-      method: "DELETE",
-    }),
+    request<{ deleted: boolean }>(`/api/v1/documents/${id}`, "owner", { method: "DELETE" }),
 };
 
 /* ========================================================================= *
@@ -825,27 +808,88 @@ export interface ChatMessage {
   citations?: Array<{ label: string; value: string; source: string }>;
 }
 
+export interface Citation {
+  label: string;
+  value: string;
+  source: string;
+}
+
+/** Who is holding the thread, when a person has taken it over. */
+export interface HeldBy {
+  id: string;
+  name: string | null;
+}
+
+export interface HandoffInfo {
+  case_id: string;
+  case_type: string;
+  case_created: boolean;
+  task_id: string | null;
+  task_type: string | null;
+  assigned_role: string | null;
+  priority: string | null;
+  reason: string | null;
+  summary: string | null;
+}
+
+export interface ChatHistory {
+  conversation_id: string | null;
+  held: boolean;
+  held_by: HeldBy | null;
+  held_at: string | null;
+  messages: ChatMessage[];
+}
+
 export interface ChatReply {
-  reply: string;
   conversation_id: string;
-  decision_id?: string | null;
-  citations?: Array<{ label: string; value: string; source: string }>;
-  intent?: string;
-  handed_off?: boolean;
-  held?: boolean;
+  held: boolean;
+  held_by: HeldBy | null;
+  held_at: string | null;
+  message_id: string;
+  /** Null while a person holds the thread: the AI stands down. */
+  reply: string | null;
+  reply_message_id: string | null;
+  decision_id: string;
+  intent: string | null;
+  tone: "calm" | "upset" | null;
+  confidence: number | null;
+  citations: Citation[];
+  rule_ids: string[];
+  why: string[];
+  handed_off: boolean;
+  handoff: HandoffInfo | null;
+  created_at: string;
+}
+
+export interface HandoffReply {
+  conversation_id: string;
+  reply: string;
+  reply_message_id: string;
+  decision_id: string;
+  handoff: HandoffInfo;
+  why: string[];
+  created_at: string;
+}
+
+/** One row of the reason log, in the words an owner reads. */
+export interface WhyRow {
+  id: string;
+  decision: string;
+  summary: string | null;
+  rule_ids: string[];
+  plain: string[];
+  facts: Record<string, unknown>;
+  created_at: string | null;
 }
 
 export const chat = {
   send: (message: string) => post("/api/v1/ai/chat", { message }) as Promise<ChatReply>,
-  history: () => request<ChatMessage[] | { messages: ChatMessage[]; held: boolean }>(
-    "/api/v1/ai/chat/history"
-  ),
-  handOff: (reason?: string) =>
-    post("/api/v1/ai/chat/handoff", reason ? { reason } : undefined) as Promise<{
-      case_id: string;
-      task_id?: string;
-      message: string;
-    }>,
+  history: (limit = 100) =>
+    request<ChatHistory>(`/api/v1/ai/chat/history?limit=${limit}`),
+  /** `message` rides along so the owner's own words reach the advisor. */
+  handOff: (reason?: string, message?: string) =>
+    post("/api/v1/ai/chat/handoff", { reason, message }) as Promise<HandoffReply>,
+  why: (decisionId: string) => request<WhyRow>(`/api/v1/ai/chat/why/${decisionId}`),
 };
 
 export interface CaseEventItem {
@@ -860,27 +904,57 @@ export interface CaseEventItem {
 export interface CaseItem {
   id: string;
   title: string;
-  case_type?: string;
-  status: string;
-  priority: string;
   description: string | null;
-  created_at: string;
+  case_type: "complaint" | "handoff" | "question" | string;
+  status: "open" | "in_progress" | "resolved" | "closed" | string;
+  priority: string;
+  customer_id?: string;
+  vehicle_id?: string | null;
+  conversation_id?: string | null;
   owner_confirmed_at?: string | null;
+  resolved_at?: string | null;
   can_confirm?: boolean;
-  history?: CaseEventItem[];
-  appointment_id?: string | null;
+  created_at: string;
+  updated_at?: string;
+}
+
+/** The visit a case is being fixed at, when there is one. */
+export interface CaseAppointment {
+  appointment_id: string;
+  slot_id: string | null;
+  store_id: string | null;
+  status: string;
+  date: string | null;
+  time: string | null;
+  service_type: string | null;
+  priority_slot?: boolean;
+  days_away: number | null;
+}
+
+export interface CaseDetail extends CaseItem {
+  events: CaseEventItem[];
+  appointment: CaseAppointment | null;
+  /** "Is it fixed?" — set only while the owner's answer is what closes this. */
+  confirm_prompt: string | null;
 }
 
 export const cases = {
-  myCases: () => request<CaseItem[]>("/api/v1/cases/my"),
-  detail: (id: string) => request<CaseItem>(`/api/v1/cases/${id}`),
+  myCases: (limit = 20) => request<CaseItem[]>(`/api/v1/cases/my?limit=${limit}`),
+  detail: (id: string) => request<CaseDetail>(`/api/v1/cases/${id}`),
   submit: (data: {
     title: string;
     description?: string;
     priority?: string;
     case_type?: string;
-  }) => post("/api/v1/cases/", data) as Promise<CaseItem>,
-  confirmFixed: (id: string) => post(`/api/v1/cases/${id}/confirm`) as Promise<CaseItem>,
+    vehicle_id?: string;
+    conversation_id?: string;
+  }) =>
+    post("/api/v1/cases/", data) as Promise<
+      CaseItem & { tasks_created: Array<{ id: string; task_type: string; assigned_role: string }> }
+    >,
+  /** The owner closing their own complaint. The note is optional but the body is not. */
+  confirmFixed: (id: string, note?: string) =>
+    post(`/api/v1/cases/${id}/confirm`, { note: note ?? null }) as Promise<CaseItem>,
 };
 
 /* ========================================================================= *
