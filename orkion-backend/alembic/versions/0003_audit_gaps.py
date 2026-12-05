@@ -85,7 +85,31 @@ def _add(table: str, column: sa.Column) -> None:
         op.add_column(table, column)
 
 
+def _retire(table: str, marker_column: str) -> None:
+    """Clear the way for a table 0002 already made under the same name.
+
+    0002 created `recalls` keyed on `recall_number` and `kpi_snapshots` keyed on
+    `snapshot_date`; neither shape is what the recall matcher and the holdout
+    comparison need, and no code reads the old columns. An empty one is dropped;
+    one with rows in it is renamed aside rather than thrown away, so nothing is
+    lost if a database somewhere did fill it.
+    """
+    if not _has_table(table):
+        return
+    if _has_column(table, marker_column):
+        return  # already the new shape
+    bind = op.get_bind()
+    rows = bind.execute(sa.text(f"SELECT count(*) FROM {table}")).scalar() or 0
+    if rows:
+        op.rename_table(table, f"{table}_legacy")
+    else:
+        op.drop_table(table)
+
+
 def upgrade() -> None:
+    _retire("recalls", "code")
+    _retire("kpi_snapshots", "period_month")
+
     # ---------------------------------------------------------------- recalls
     _create(
         "recalls",
