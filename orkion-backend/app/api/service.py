@@ -101,6 +101,48 @@ def _vehicle_label(vehicle: Vehicle) -> str:
     return " ".join(p for p in parts if p)
 
 
+async def _filled(
+    db: AsyncSession,
+    appt: Appointment,
+    slot,
+    customer: Customer,
+    store: Store | None,
+) -> tuple[str | None, int | None, list]:
+    """The leave-by time, the drive and the tier benefits for one appointment.
+
+    A visit booked before the owner's address or their loyalty tier was on file
+    was stored with none of these, and the card went on showing a blank where
+    the whole point of the day-before note is. They are worked out on read when
+    the stored value is missing, and written back so the next read is free.
+    """
+    leave = _hhmm(appt.leave_by_time)
+    drive = appt.drive_minutes
+    benefits = list(appt.benefits_json or [])
+
+    if (leave is None or drive is None) and store is not None and slot is not None:
+        try:
+            leave_time, minutes = await scheduling.leave_by(
+                db, store=store, customer=customer, slot=slot
+            )
+            if leave_time is not None:
+                appt.leave_by_time = leave_time
+                appt.drive_minutes = minutes
+                leave, drive = _hhmm(leave_time), minutes
+        except Exception:
+            # A missing drive time is worth a blank, never a failed screen.
+            pass
+
+    if not benefits:
+        try:
+            benefits = await scheduling.apply_tier_benefits(db, customer=customer)
+            if benefits:
+                appt.benefits_json = benefits
+        except Exception:
+            benefits = []
+
+    return leave, drive, benefits
+
+
 async def _store_dict(db: AsyncSession, store: Store, customer: Customer) -> dict:
     minutes = await scheduling.drive_minutes_between(db, store=store, customer=customer)
     return {
@@ -173,6 +215,7 @@ async def _appointment_payload(
     now_date: date,
 ) -> dict:
     changeable = _can_change(appt, slot, now_date)
+    leave, drive, benefits = await _filled(db, appt, slot, customer, store)
     return {
         "id": str(appt.id),
         "status": appt.status.value,
@@ -187,9 +230,9 @@ async def _appointment_payload(
         "slot": scheduling.slot_dict(slot) if slot else None,
         "appointment_date": slot.slot_date.isoformat() if slot and slot.slot_date else None,
         "slot_time": _hhmm(slot.slot_time) if slot else None,
-        "leave_by_time": _hhmm(appt.leave_by_time),
-        "drive_minutes": appt.drive_minutes,
-        "benefits": list(appt.benefits_json or []),
+        "leave_by_time": leave,
+        "drive_minutes": drive,
+        "benefits": benefits,
         "fitting_lines": list(appt.fitting_lines_json or []),
         "pickup_drop": bool(appt.pickup_drop),
         "notes": appt.service_notes,
@@ -389,8 +432,14 @@ async def list_my_appointments(
 
     now_date = await clock_today(session, customer.tenant_id)
     out = []
+    store_cache: dict = {}
     for appt, slot in rows:
         changeable = _can_change(appt, slot, now_date)
+        store = store_cache.get(appt.store_id)
+        if store is None and appt.store_id is not None:
+            store = await session.get(Store, appt.store_id)
+            store_cache[appt.store_id] = store
+        leave, drive, benefits = await _filled(session, appt, slot, customer, store)
         out.append(
             {
                 "id": str(appt.id),
@@ -400,13 +449,14 @@ async def list_my_appointments(
                 "status": appt.status.value,
                 "service_type": appt.service_type,
                 "service_notes": appt.service_notes,
-                "leave_by_time": _hhmm(appt.leave_by_time),
-                "drive_minutes": appt.drive_minutes,
-                "benefits": list(appt.benefits_json or []),
+                "leave_by_time": leave,
+                "drive_minutes": drive,
+                "benefits": benefits,
                 "can_move": changeable,
                 "can_cancel": changeable,
             }
         )
+    await session.commit()
     return out
 
 

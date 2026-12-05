@@ -306,7 +306,10 @@ def run(base: str) -> int:
         return [
             r
             for r in rows(oa.ok("/api/v1/service/my-appointments"), "appointments")
-            if str(r.get("status", "")).lower() in ("booked", "confirmed", "scheduled")
+            if str(r.get("status", "")).lower()
+            # `pending` is a booking the workshop has not confirmed yet; it is
+            # still a live visit on the owner's card, so it counts.
+            in ("pending", "booked", "confirmed", "scheduled")
         ]
 
     live = live_appointments()
@@ -340,6 +343,9 @@ def run(base: str) -> int:
                 bool(det.get("store") or det.get("store_name"))
                 and bool(det.get("slot_time") or det.get("time")),
                 str(det)[:200])
+        a.check("F3", "The card carries a leave-by time and a drive estimate",
+                bool(det.get("leave_by_time")) and det.get("drive_minutes") is not None,
+                f"leave_by={det.get('leave_by_time')} drive={det.get('drive_minutes')}")
         if booked_here:
             oa.patch(f"/api/v1/service/appointments/{appt_id}", {"action": "cancel"})
     else:
