@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import sys
+import time
 import urllib.error
 import urllib.request
 
@@ -91,7 +92,22 @@ STAFF_PATHS = [
 ]
 
 
-def call(base, path, token=None, method="GET", body=None):
+# Same reason as the audit: a sleeping instance answers 502/503/504 while it
+# wakes, and a dropped connection reads as 0. Those are retried; a 500 is the
+# app's own bug and is reported as one.
+TRANSIENT = {0, 429, 502, 503, 504}
+
+
+def call(base, path, token=None, method="GET", body=None, retries=2):
+    for attempt in range(retries + 1):
+        status, out = _call_once(base, path, token, method, body)
+        if status not in TRANSIENT or attempt == retries:
+            return status, out
+        time.sleep(3 + attempt * 5)
+    return status, out
+
+
+def _call_once(base, path, token=None, method="GET", body=None):
     req = urllib.request.Request(
         base + path,
         method=method,

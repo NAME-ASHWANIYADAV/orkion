@@ -54,7 +54,22 @@ class Api:
         self.base = base.rstrip("/")
         self.token = token
 
-    def call(self, method: str, path: str, body: dict | None = None):
+    # The host puts a free instance to sleep and answers 502/503/504 while it
+    # wakes; a dropped connection comes back as 0. Reporting one of those as a
+    # missing feature makes the whole run untrustworthy, so they are tried
+    # again. A 500 is NOT on this list: that is the app's own bug and has to
+    # stay visible — one went out in this very project and the run caught it.
+    TRANSIENT = {0, 429, 502, 503, 504}
+
+    def call(self, method: str, path: str, body: dict | None = None, _retries: int = 2):
+        for attempt in range(_retries + 1):
+            status, body_out = self._call_once(method, path, body)
+            if status not in self.TRANSIENT or attempt == _retries:
+                return status, body_out
+            time.sleep(3 + attempt * 5)
+        return status, body_out
+
+    def _call_once(self, method: str, path: str, body: dict | None = None):
         data = json.dumps(body).encode() if body is not None else None
         req = urllib.request.Request(f"{self.base}{path}", data=data, method=method)
         req.add_header("Content-Type", "application/json")
