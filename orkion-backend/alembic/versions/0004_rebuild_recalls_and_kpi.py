@@ -12,10 +12,11 @@ holdout comparison has something frozen to compare. Because the names
 collided, 0003's guard skipped them and left the old shapes in place — with
 0003 marked as applied, so it will not run again.
 
-This migration does what 0003 could not: it clears the old shape out of the
-way and builds the new one. An empty table is dropped; one with rows is
-renamed aside, so no data is thrown away. Nothing in the app reads the old
-columns.
+This migration does what 0003 could not. `vehicle_recalls` has a foreign key
+into `recalls`, so it has to go first and come back after; both are rebuilt to
+the exact shape `app/models/engine.py` declares. An empty table is dropped; one
+with rows is renamed aside, so nothing is thrown away. Nothing in the app reads
+the old columns.
 """
 from typing import Sequence, Union
 
@@ -61,18 +62,18 @@ def _has_column(table: str, column: str) -> bool:
     )
 
 
-def _retire(table: str, marker_column: str) -> bool:
-    """Clear the old shape away. Returns True when the table needs rebuilding."""
+def _rows(table: str) -> int:
+    return int(op.get_bind().execute(sa.text(f"SELECT count(*) FROM {table}")).scalar() or 0)
+
+
+def _clear(table: str) -> None:
+    """Take a table out of the way: dropped when empty, renamed when not."""
     if not _has_table(table):
-        return True
-    if _has_column(table, marker_column):
-        return False  # already the shape the app expects
-    rows = op.get_bind().execute(sa.text(f"SELECT count(*) FROM {table}")).scalar() or 0
-    if rows:
+        return
+    if _rows(table):
         op.rename_table(table, f"{table}_legacy")
     else:
         op.drop_table(table)
-    return True
 
 
 def _index(name: str, table: str, columns: list[str]) -> None:
@@ -88,44 +89,59 @@ def _index(name: str, table: str, columns: list[str]) -> None:
         op.create_index(name, table, columns)
 
 
+def _create_recalls() -> None:
+    op.create_table(
+        "recalls",
+        sa.Column("id", UUID, primary_key=True, server_default=NEW_UUID),
+        sa.Column("tenant_id", UUID, sa.ForeignKey("tenants.id"), nullable=False),
+        sa.Column("code", sa.String(50), nullable=False),
+        sa.Column("title", sa.String(255), nullable=False),
+        sa.Column("description", sa.Text(), nullable=True),
+        sa.Column("severity", sa.String(20), server_default="normal", nullable=False),
+        sa.Column("affected_make", sa.String(100), nullable=True),
+        sa.Column("affected_model", sa.String(100), nullable=True),
+        sa.Column("year_from", sa.Integer(), nullable=True),
+        sa.Column("year_to", sa.Integer(), nullable=True),
+        sa.Column("remedy", sa.Text(), nullable=True),
+        sa.Column("labour_hours", sa.Float(), nullable=True),
+        sa.Column("issued_date", sa.Date(), nullable=True),
+        sa.Column("created_at", sa.DateTime(timezone=True), server_default=NOW, nullable=False),
+    )
+    _index("ix_recalls_tenant", "recalls", ["tenant_id"])
+
+
+def _create_vehicle_recalls() -> None:
+    op.create_table(
+        "vehicle_recalls",
+        sa.Column("id", UUID, primary_key=True, server_default=NEW_UUID),
+        sa.Column("recall_id", UUID, sa.ForeignKey("recalls.id"), nullable=False),
+        sa.Column("vehicle_id", UUID, sa.ForeignKey("vehicles.id"), nullable=False),
+        sa.Column("customer_id", UUID, sa.ForeignKey("customers.id"), nullable=False),
+        sa.Column("status", sa.String(20), server_default="open", nullable=False),
+        sa.Column("notified_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("booked_appointment_id", UUID, nullable=True),
+        sa.Column("completed_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("created_at", sa.DateTime(timezone=True), server_default=NOW, nullable=False),
+        # One campaign reaches one car once, however often the matcher runs.
+        sa.UniqueConstraint("recall_id", "vehicle_id", name="uq_vehicle_recall"),
+    )
+    _index("ix_vehicle_recalls_vehicle", "vehicle_recalls", ["vehicle_id"])
+
+
 def upgrade() -> None:
-    if _retire("recalls", "code"):
-        op.create_table(
-            "recalls",
-            sa.Column("id", UUID, primary_key=True, server_default=NEW_UUID),
-            sa.Column("tenant_id", UUID, sa.ForeignKey("tenants.id"), nullable=False),
-            sa.Column("code", sa.String(50), nullable=False),
-            sa.Column("title", sa.String(255), nullable=False),
-            sa.Column("description", sa.Text(), nullable=True),
-            sa.Column("severity", sa.String(20), server_default="normal", nullable=False),
-            sa.Column("affected_make", sa.String(100), nullable=True),
-            sa.Column("affected_model", sa.String(100), nullable=True),
-            sa.Column("year_from", sa.Integer(), nullable=True),
-            sa.Column("year_to", sa.Integer(), nullable=True),
-            sa.Column("remedy", sa.Text(), nullable=True),
-            sa.Column("labour_hours", sa.Float(), nullable=True),
-            sa.Column("issued_date", sa.Date(), nullable=True),
-            sa.Column("created_at", sa.DateTime(timezone=True), server_default=NOW, nullable=False),
-        )
-        _index("ix_recalls_tenant", "recalls", ["tenant_id"])
+    if not _has_column("recalls", "code"):
+        # The child points into the table being replaced, so it goes first and
+        # is rebuilt after. It is written only by the recall matcher, which has
+        # never been able to run against the wrong `recalls`, so it is empty.
+        _clear("vehicle_recalls")
+        _clear("recalls")
+        _create_recalls()
+        _create_vehicle_recalls()
+    elif not _has_table("vehicle_recalls"):
+        _create_vehicle_recalls()
 
-    # vehicle_recalls points at recalls.id, so it has to be rebuilt with it.
-    if not _has_table("vehicle_recalls"):
-        op.create_table(
-            "vehicle_recalls",
-            sa.Column("id", UUID, primary_key=True, server_default=NEW_UUID),
-            sa.Column("recall_id", UUID, sa.ForeignKey("recalls.id"), nullable=False),
-            sa.Column("vehicle_id", UUID, sa.ForeignKey("vehicles.id"), nullable=False),
-            sa.Column("customer_id", UUID, sa.ForeignKey("customers.id"), nullable=False),
-            sa.Column("status", sa.String(20), server_default="open", nullable=False),
-            sa.Column("notified_at", sa.DateTime(timezone=True), nullable=True),
-            sa.Column("appointment_id", UUID, nullable=True),
-            sa.Column("completed_at", sa.DateTime(timezone=True), nullable=True),
-            sa.Column("created_at", sa.DateTime(timezone=True), server_default=NOW, nullable=False),
-        )
-        _index("ix_vehicle_recalls_vehicle", "vehicle_recalls", ["vehicle_id"])
-
-    if _retire("kpi_snapshots", "period_month"):
+    if not _has_column("kpi_snapshots", "period_month"):
+        _clear("kpi_snapshots")
         op.create_table(
             "kpi_snapshots",
             sa.Column("id", UUID, primary_key=True, server_default=NEW_UUID),
