@@ -322,17 +322,26 @@ async def _active_conversation(
 
 
 async def _thread(session: AsyncSession, conversation_id: uuid.UUID, limit: int = 100) -> list[Message]:
-    """The thread, oldest first — the order the app renders it in."""
-    return list(
+    """The last `limit` messages of a thread, oldest first.
+
+    Oldest first is the order the app renders in, but ordering that way and
+    then taking `limit` rows takes the FIRST ones, so a thread longer than the
+    limit froze on its opening lines: an owner stopped seeing new answers, and
+    an advisor's reply appeared to vanish. The newest rows are taken first and
+    turned back the right way round here.
+    """
+    rows = list(
         (
             await session.execute(
                 select(Message)
                 .where(Message.conversation_id == conversation_id)
-                .order_by(Message.created_at, Message.id)
+                .order_by(Message.created_at.desc(), Message.id.desc())
                 .limit(limit)
             )
         ).scalars()
     )
+    rows.reverse()
+    return rows
 
 
 def _draft_summary(messages: list[Message], owner_name: str | None) -> str:

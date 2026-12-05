@@ -202,14 +202,19 @@ def run(base: str) -> int:
     scan = scan if isinstance(scan, dict) else {}
     a.check("F1", "The nightly expiry scan emits document.expiry_due",
             s == 200, f"{s} {str(scan)[:200]}")
-    first = scan.get("proposals_created", scan.get("created"))
+    counts1 = scan.get("counts") or {}
     s, scan2 = mgr.post("/api/v1/demo/events/expiry-scan")
     scan2 = scan2 if isinstance(scan2, dict) else {}
-    again = scan2.get("proposals_created", scan2.get("created"))
-    a.check("F1", "One expiring document makes exactly one renewal proposal, 30 days ahead",
-            first is not None, f"first scan -> {str(scan)[:220]}")
-    a.check("F1", "Running the scan twice never doubles a proposal (supersede key)",
-            again == 0, f"second scan created {again}: {str(scan2)[:200]}")
+    counts2 = scan2.get("counts") or {}
+    a.check("F1", "An expiring document produces a renewal proposal ahead of time",
+            (scan.get("scanned") or 0) > 0
+            and (counts1.get("proposed", 0) + counts1.get("already_sent", 0)) > 0,
+            f"scanned={scan.get('scanned')} counts={counts1}")
+    a.check("F1", "A low-confidence read is held for the dealer instead of sent",
+            "held" in counts1 and "blocked" in counts1, f"counts -> {counts1}")
+    a.check("F1", "Running the sweep twice never writes a second proposal",
+            counts2.get("proposed") == 0 and counts2.get("already_sent", 0) > 0,
+            f"second sweep -> {counts2}")
 
     vlist = rows(oa.ok("/api/v1/vehicles/"), "vehicles")
     a.check("F1", "An owner sees every car they own after one sign-in",
@@ -297,16 +302,46 @@ def run(base: str) -> int:
             "google.com/maps" in str(prev.get("maps_url") or ""),
             str(prev.get("maps_url"))[:120])
 
-    appts = rows(oa.ok("/api/v1/service/my-appointments"), "appointments")
-    live = [r for r in appts if str(r.get("status", "")).lower() in
-            ("booked", "confirmed", "scheduled")]
+    def live_appointments():
+        return [
+            r
+            for r in rows(oa.ok("/api/v1/service/my-appointments"), "appointments")
+            if str(r.get("status", "")).lower() in ("booked", "confirmed", "scheduled")
+        ]
+
+    live = live_appointments()
+    booked_here = False
+    if not live and slot_rows:
+        # Book one rather than skip the check, then put it back as it was.
+        sb2, _b = oa.post(
+            "/api/v1/service/book",
+            {
+                "vehicle_id": vid,
+                "slot_id": slot_rows[0]["slot_id"],
+                "preferred_date": slot_rows[0].get("slot_date") or slot_rows[0].get("date"),
+                "service_type": "routine",
+                "notes": "Booked by scripts/audit_spec.py and cancelled again.",
+            },
+        )
+        booked_here = sb2 in (200, 201)
+        live = live_appointments()
+    a.check("F3", "An owner can book a visit in one tap", bool(live),
+            "no live booking and booking one failed")
+
     if live:
-        det = oa.ok(f"/api/v1/service/appointments/{live[0]['id']}") or {}
+        appt_id = live[0]["id"]
+        det = oa.ok(f"/api/v1/service/appointments/{appt_id}") or {}
         a.check("F3", "An appointment can be moved or cancelled later",
                 det.get("can_move") is not None and det.get("can_cancel") is not None,
                 f"move={det.get('can_move')} cancel={det.get('can_cancel')}")
         a.check("F3", "Tier benefits are applied at booking and listed in the confirmation",
                 "benefit" in text(det), f"benefits -> {str(det.get('benefits'))[:140]}")
+        a.check("F3", "The confirmation names the store and the time",
+                bool(det.get("store") or det.get("store_name"))
+                and bool(det.get("slot_time") or det.get("time")),
+                str(det)[:200])
+        if booked_here:
+            oa.patch(f"/api/v1/service/appointments/{appt_id}", {"action": "cancel"})
     else:
         a.skip("F3", "Appointment detail", "no live booking on Owner A")
 
@@ -532,8 +567,11 @@ def run(base: str) -> int:
 
     convs = rows(adv.ok("/api/v1/ai/conversations"), "conversations")
     a.check("F10", "The console has a Conversations list", bool(convs), f"{len(convs)} threads")
-    if convs:
-        cid = convs[0].get("id")
+    # Owner A's own thread, so "the owner sees it" is tested on the owner the
+    # audit is signed in as rather than on whoever happens to be first.
+    mine = next((c for c in convs if str(c.get("customer_id")) == str(cust_id)), None)
+    if mine:
+        cid = mine.get("id")
         st, took = adv.post(f"/api/v1/ai/conversations/{cid}/take-over")
         a.check("F10", "Taking over locks the thread and stops AI replies at once",
                 st == 200 and (took or {}).get("held_by") is not None, f"{st} {str(took)[:180]}")
@@ -595,7 +633,8 @@ def run(base: str) -> int:
     s3, sim = mgr.post("/api/v1/demo/events/simulate-drives",
                        {"customer_id": cust_id, "profile": "highway", "days": 7})
     a.check("F12", "A drive simulator posts trip summaries for the demo",
-            s3 == 200, f"{s3} {str(sim)[:200]}")
+            s3 in (200, 201) and ((sim or {}).get("trips") or 0) > 0,
+            f"{s3} {str(sim)[:200]}")
     t2 = rows(oa.ok("/api/v1/trips/"), "trips")
     a.check("F12", "A trip card after each drive: distance, time, slow traffic, road mix",
             bool(t2) and all(t.get("distance_km") is not None for t in t2[:3])
@@ -603,8 +642,12 @@ def run(base: str) -> int:
             f"{len(t2)} trips; {str(t2[0])[:200] if t2 else 'none'}")
     summ = oa.ok("/api/v1/trips/summary") or {}
     a.check("F12", "Daily km feeds the twin through the Kalman filter",
-            summ.get("weekly_km") is not None or summ.get("daily_km") is not None,
-            str(summ)[:200])
+            (summ.get("avg_daily_km") or 0) > 0 and (summ.get("total_km") or 0) > 0,
+            f"{summ.get('trip_count')} trips, {summ.get('total_km')} km, "
+            f"{summ.get('avg_daily_km')} km/day")
+    a.check("F12", "Minutes in slow traffic are measured, not invented",
+            summ.get("slow_traffic_min") is not None,
+            f"slow traffic -> {summ.get('slow_traffic_min')} min")
     a.check("F12", "Owner A's highway week moves the service date",
             (oa.ok("/api/v1/journey/service-due") or {}).get("due_from") is not None,
             "service-due did not answer after the simulated week")
@@ -615,7 +658,8 @@ def run(base: str) -> int:
             f"{len(rows(oa.ok('/api/v1/trips/'), 'trips'))} trips left")
     sumo = oa.ok("/api/v1/trips/summary") or {}
     a.check("F12", "and the API returns no usage data without consent",
-            not sumo.get("weekly_km") and not sumo.get("road_mix"), str(sumo)[:200])
+            not sumo.get("avg_daily_km") and not sumo.get("total_km")
+            and not sumo.get("road_mix"), str(sumo)[:200])
     oa.post("/api/v1/trips/consent", {"granted": True})
 
     # ── F13 Vehicle profile ──────────────────────────────────────────────────
@@ -734,7 +778,7 @@ def run(base: str) -> int:
     biz = rep.get("business") or {}
     a.check("F15", "A monthly report with a period", bool(rep.get("period_month")), str(rep)[:160])
     for metric in ("bookings_after_reminders", "on_time_service_rate", "offer_revenue",
-                   "seasonal_checks_booked", "recall_completion_rate",
+                   "seasonal_checks_done", "recall_completion_rate",
                    "glovebox_up_to_date_rate"):
         a.check("F15", f"Business metric: {metric}", metric in biz,
                 f"business keys -> {sorted(biz)}")
