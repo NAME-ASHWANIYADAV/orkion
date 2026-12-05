@@ -1,25 +1,62 @@
-"""Documents API — Digital Glovebox for owners."""
+"""Documents API — the Digital Glovebox for owners.
+
+The audit's four findings here were: only insurance and registration ever
+existed, tapping a document did nothing, no field was ever read off the page,
+and there was no Renew button. This router closes all four:
+
+* every `DocType` is accepted on upload, and every row carries the OCR fields;
+* `GET /{id}/open` hands back a short-lived signed URL, which is what makes a
+  tap open the paper, and writes the view into the audit log;
+* `POST /upload` runs the OCR read and parks a low-confidence result for the
+  dealer instead of acting on it;
+* `PATCH /{id}` is the owner confirming or correcting those fields;
+* `GET /{id}/renew` is the Renew button: who issued it, where to renew it, and
+  whether a reminder is already waiting.
+
+Dates come from `app.services.clock`, never `date.today()`, so a document that
+is three days from lapsing stays three days from lapsing when the demo clock
+jumps and every other screen jumps with it.
+"""
 from __future__ import annotations
 
+import hashlib
+import hmac
+import pathlib
 import uuid
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Annotated
 
 import aiofiles
-import pathlib
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
-from app.core.deps import get_current_owner, get_current_staff
+from app.core.deps import get_current_owner
 from app.db.session import get_session
+from app.models.ai import MessageOutbox, Proposal
 from app.models.document import Document, DocType
+from app.models.events import AuditLog
 from app.models.owner import Customer, OwnerAccount
 from app.models.vehicle import Vehicle
+from app.services.clock import real_now, today as clock_today
+from app.services.glovebox import (
+    CONFIDENCE_FLOOR,
+    expiry_key_prefix,
+    mock_ocr,
+    notice_days,
+    renewal_url,
+)
 
 router = APIRouter(prefix="/api/v1/documents", tags=["documents"])
+
+#: How long a tap-to-open link stays good for.
+OPEN_URL_TTL_MINUTES = 10
+
+#: Served when a glovebox row has no stored scan yet (seeded deliveries), so a
+#: tap still opens a viewer instead of doing nothing.
+PLACEHOLDER_PATH = "placeholders/document.pdf"
 
 
 class DocumentOut(BaseModel):
@@ -30,24 +67,48 @@ class DocumentOut(BaseModel):
     is_expired: bool
     days_to_expiry: int | None
     file_url: str | None
+    issuer: str | None
+    doc_number: str | None
+    verified: bool
+    ocr_confidence: float | None
 
     model_config = {"from_attributes": True}
 
 
-def _doc_to_out(doc: Document) -> dict:
-    today = date.today()
+class DocumentPatch(BaseModel):
+    """The owner confirming or correcting what the OCR read."""
+
+    doc_number: str | None = None
+    issuer: str | None = None
+    expiry_date: str | None = None
+    verified: bool = True
+
+
+# ── helpers ───────────────────────────────────────────────────────────────────
+
+
+def _doc_type_value(doc: Document) -> str:
+    return doc.doc_type.value if hasattr(doc.doc_type, "value") else str(doc.doc_type)
+
+
+def _doc_to_out(doc: Document, today: date) -> dict:
+    """The row shape the mobile app reads. The first six names are load-bearing."""
     expiry = doc.expires_at
     is_expired = bool(expiry and expiry < today)
     days = (expiry - today).days if expiry else None
     file_url = f"/files/{doc.file_path}" if doc.file_path else None
     return {
         "id": str(doc.id),
-        "doc_type": doc.doc_type.value if hasattr(doc.doc_type, "value") else doc.doc_type,
+        "doc_type": _doc_type_value(doc),
         "file_name": doc.original_filename,
+        "file_url": file_url,
         "expiry_date": str(expiry) if expiry else None,
         "is_expired": is_expired,
         "days_to_expiry": days,
-        "file_url": file_url,
+        "issuer": doc.issuer,
+        "doc_number": doc.doc_number,
+        "verified": bool(doc.verified),
+        "ocr_confidence": doc.ocr_confidence,
     }
 
 
@@ -56,6 +117,136 @@ async def _owner_customer(owner: OwnerAccount, session: AsyncSession) -> Custome
         select(Customer).where(Customer.owner_account_id == owner.id).limit(1)
     )
     return result.scalar_one_or_none()
+
+
+async def _require_customer(owner: OwnerAccount, session: AsyncSession) -> Customer:
+    customer = await _owner_customer(owner, session)
+    if not customer:
+        raise HTTPException(status_code=404, detail="Customer profile not found")
+    return customer
+
+
+async def _owned_document(
+    document_id: uuid.UUID, customer: Customer, session: AsyncSession
+) -> Document:
+    doc = await session.get(Document, document_id)
+    if not doc or doc.customer_id != customer.id:
+        raise HTTPException(status_code=404, detail="Document not found")
+    return doc
+
+
+def _parse_doc_type(raw: str) -> DocType:
+    """All five glovebox kinds are accepted; anything else is a clear 400."""
+    try:
+        return DocType(raw)
+    except ValueError:
+        allowed = ", ".join(t.value for t in DocType)
+        raise HTTPException(
+            status_code=400, detail=f"Unknown doc_type '{raw}'. Allowed: {allowed}"
+        )
+
+
+def sign_open_url(document_id: uuid.UUID, file_path: str, expires_at: datetime) -> str:
+    """A short-lived link to one document, signed with the app's secret key."""
+    exp = int(expires_at.timestamp())
+    payload = f"{document_id}:{exp}"
+    sig = hmac.new(
+        settings.SECRET_KEY.encode(), payload.encode(), hashlib.sha256
+    ).hexdigest()
+    return f"/files/{file_path}?doc={document_id}&exp={exp}&sig={sig}"
+
+
+def verify_open_url(document_id: uuid.UUID | str, exp: int, sig: str) -> bool:
+    """True when the signature matches and the link has not run out."""
+    expected = hmac.new(
+        settings.SECRET_KEY.encode(), f"{document_id}:{exp}".encode(), hashlib.sha256
+    ).hexdigest()
+    if not hmac.compare_digest(expected, sig or ""):
+        return False
+    return datetime.now(timezone.utc).timestamp() <= exp
+
+
+async def _save_upload(file: UploadFile, customer: Customer) -> tuple[str, str]:
+    """Write the bytes to disk. Returns (relative_path, original_filename)."""
+    upload_dir = pathlib.Path(settings.UPLOAD_DIR) / "documents" / str(customer.id)
+    upload_dir.mkdir(parents=True, exist_ok=True)
+    file_id = uuid.uuid4()
+    suffix = pathlib.Path(file.filename or "doc.pdf").suffix
+    target = upload_dir / f"{file_id}{suffix}"
+
+    contents = await file.read()
+    async with aiofiles.open(target, "wb") as handle:
+        await handle.write(contents)
+
+    return f"documents/{customer.id}/{file_id}{suffix}", (file.filename or f"{file_id}{suffix}")
+
+
+async def _ingest_document(
+    session: AsyncSession,
+    *,
+    customer: Customer,
+    vehicle_id: uuid.UUID,
+    file: UploadFile,
+    doc_type_raw: str,
+    expiry_date: str | None,
+) -> dict:
+    """Shared upload path: save, read, store, and say whether a person must look."""
+    doc_type = _parse_doc_type(doc_type_raw)
+
+    vehicle = (
+        await session.execute(
+            select(Vehicle).where(
+                Vehicle.id == vehicle_id, Vehicle.customer_id == customer.id
+            )
+        )
+    ).scalar_one_or_none()
+    if not vehicle:
+        raise HTTPException(status_code=404, detail="Vehicle not found")
+
+    relative_path, original_filename = await _save_upload(file, customer)
+    ocr = await mock_ocr(original_filename, doc_type)
+
+    # An expiry the owner typed wins over the one we read off the page.
+    expiry: date | None = None
+    if expiry_date:
+        try:
+            expiry = date.fromisoformat(expiry_date)
+        except ValueError:
+            expiry = None
+    if expiry is None and ocr.get("valid_to"):
+        expiry = date.fromisoformat(ocr["valid_to"])
+
+    confidence = float(ocr["confidence"])
+    needs_review = confidence < CONFIDENCE_FLOOR
+
+    doc = Document(
+        tenant_id=customer.tenant_id,
+        customer_id=customer.id,
+        vehicle_id=vehicle_id,
+        doc_type=doc_type,
+        file_path=relative_path,
+        original_filename=original_filename,
+        expires_at=expiry,
+        issuer=ocr["issuer"],
+        doc_number=ocr["number"],
+        ocr_confidence=confidence,
+        verified=not needs_review,
+        ocr_data_json={**ocr, "source": "mock_ocr"},
+        created_at=datetime.now(timezone.utc),
+        updated_at=datetime.now(timezone.utc),
+    )
+    session.add(doc)
+    await session.commit()
+    await session.refresh(doc)
+
+    today = await clock_today(session, customer.tenant_id)
+    payload = _doc_to_out(doc, today)
+    payload["needs_review"] = needs_review
+    payload["ocr"] = ocr
+    return payload
+
+
+# ── owner reads ───────────────────────────────────────────────────────────────
 
 
 @router.get("/my")
@@ -67,13 +258,13 @@ async def list_my_documents(
     if not customer:
         return []
 
+    today = await clock_today(session, customer.tenant_id)
     result = await session.execute(
         select(Document)
         .where(Document.customer_id == customer.id)
         .order_by(Document.expires_at.asc().nullslast())
     )
-    docs = result.scalars().all()
-    return [_doc_to_out(d) for d in docs]
+    return [_doc_to_out(d, today) for d in result.scalars().all()]
 
 
 @router.get("/vehicle/{vehicle_id}")
@@ -86,13 +277,37 @@ async def list_vehicle_documents(
     if not customer:
         return []
 
+    today = await clock_today(session, customer.tenant_id)
     result = await session.execute(
         select(Document)
         .where(Document.vehicle_id == vehicle_id, Document.customer_id == customer.id)
         .order_by(Document.expires_at.asc().nullslast())
     )
-    docs = result.scalars().all()
-    return [_doc_to_out(d) for d in docs]
+    return [_doc_to_out(d, today) for d in result.scalars().all()]
+
+
+# ── uploads ───────────────────────────────────────────────────────────────────
+
+
+@router.post("/upload", status_code=201)
+async def upload_document_flat(
+    owner: Annotated[OwnerAccount, Depends(get_current_owner)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+    file: UploadFile = File(...),
+    vehicle_id: uuid.UUID = Form(...),
+    doc_type: str = Form("other"),
+    expiry_date: str | None = Form(None),
+) -> dict:
+    """Upload one paper. Runs the OCR read and stores what it found."""
+    customer = await _require_customer(owner, session)
+    return await _ingest_document(
+        session,
+        customer=customer,
+        vehicle_id=vehicle_id,
+        file=file,
+        doc_type_raw=doc_type,
+        expiry_date=expiry_date,
+    )
 
 
 @router.post("/vehicle/{vehicle_id}/upload", status_code=201)
@@ -104,55 +319,176 @@ async def upload_document(
     doc_type: str = Form("other"),
     expiry_date: str | None = Form(None),
 ) -> dict:
-    customer = await _owner_customer(owner, session)
-    if not customer:
-        raise HTTPException(status_code=404, detail="Customer not found")
-
-    # Verify vehicle belongs to this customer
-    vehicle = await session.execute(
-        select(Vehicle).where(Vehicle.id == vehicle_id, Vehicle.customer_id == customer.id)
-    )
-    if not vehicle.scalar_one_or_none():
-        raise HTTPException(status_code=404, detail="Vehicle not found")
-
-    # Save file
-    upload_dir = pathlib.Path(settings.UPLOAD_DIR) / "documents" / str(customer.id)
-    upload_dir.mkdir(parents=True, exist_ok=True)
-    file_id = uuid.uuid4()
-    suffix = pathlib.Path(file.filename or "doc.pdf").suffix
-    file_path = upload_dir / f"{file_id}{suffix}"
-
-    contents = await file.read()
-    async with aiofiles.open(file_path, "wb") as f:
-        await f.write(contents)
-
-    relative_path = f"documents/{customer.id}/{file_id}{suffix}"
-
-    # Parse expiry
-    expiry = None
-    if expiry_date:
-        try:
-            expiry = date.fromisoformat(expiry_date)
-        except ValueError:
-            pass
-
-    # Save document record
-    doc_type_enum = DocType(doc_type) if doc_type in DocType._value2member_map_ else DocType.other
-    doc = Document(
-        tenant_id=customer.tenant_id,
-        customer_id=customer.id,
+    """The original per-vehicle upload path, kept working, now with OCR."""
+    customer = await _require_customer(owner, session)
+    return await _ingest_document(
+        session,
+        customer=customer,
         vehicle_id=vehicle_id,
-        doc_type=doc_type_enum,
-        file_path=relative_path,
-        original_filename=file.filename,
-        expires_at=expiry,
-        created_at=datetime.now(timezone.utc),
-        updated_at=datetime.now(timezone.utc),
+        file=file,
+        doc_type_raw=doc_type,
+        expiry_date=expiry_date,
     )
-    session.add(doc)
+
+
+# ── open, confirm, renew ──────────────────────────────────────────────────────
+
+
+@router.get("/{document_id}/open")
+async def open_document(
+    document_id: uuid.UUID,
+    owner: Annotated[OwnerAccount, Depends(get_current_owner)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> dict:
+    """What a tap on a document does: a signed link, good for ten minutes."""
+    customer = await _require_customer(owner, session)
+    doc = await _owned_document(document_id, customer, session)
+
+    expires_at = datetime.now(timezone.utc) + timedelta(minutes=OPEN_URL_TTL_MINUTES)
+    url = sign_open_url(doc.id, doc.file_path or PLACEHOLDER_PATH, expires_at)
+
+    session.add(
+        AuditLog(
+            tenant_id=customer.tenant_id,
+            actor_id=str(owner.id),
+            actor_type="owner",
+            action="document.view",
+            resource_type="document",
+            resource_id=str(doc.id),
+            diff_json={
+                "doc_type": _doc_type_value(doc),
+                "file_name": doc.original_filename,
+                "expires_at": doc.expires_at.isoformat() if doc.expires_at else None,
+                "ttl_minutes": OPEN_URL_TTL_MINUTES,
+            },
+            created_at=real_now(),
+        )
+    )
+    await session.commit()
+
+    return {
+        "url": url,
+        "expires_at": expires_at.isoformat(),
+        "document_id": str(doc.id),
+        "file_name": doc.original_filename,
+        "has_file": bool(doc.file_path),
+    }
+
+
+@router.patch("/{document_id}")
+async def update_document_fields(
+    document_id: uuid.UUID,
+    body: DocumentPatch,
+    owner: Annotated[OwnerAccount, Depends(get_current_owner)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> dict:
+    """The owner confirms or corrects the read, and the fields become trusted."""
+    customer = await _require_customer(owner, session)
+    doc = await _owned_document(document_id, customer, session)
+
+    before = {
+        "doc_number": doc.doc_number,
+        "issuer": doc.issuer,
+        "expires_at": doc.expires_at.isoformat() if doc.expires_at else None,
+        "verified": bool(doc.verified),
+    }
+
+    if body.doc_number is not None:
+        doc.doc_number = body.doc_number
+    if body.issuer is not None:
+        doc.issuer = body.issuer
+    if body.expiry_date is not None:
+        try:
+            doc.expires_at = date.fromisoformat(body.expiry_date)
+        except ValueError:
+            raise HTTPException(
+                status_code=400, detail="expiry_date must be an ISO date, e.g. 2027-03-14"
+            )
+    doc.verified = bool(body.verified)
+    doc.ocr_data_json = {
+        **(doc.ocr_data_json or {}),
+        "confirmed_by_owner": doc.verified,
+        "confirmed_at": real_now().isoformat(),
+    }
+    doc.updated_at = datetime.now(timezone.utc)
+
+    session.add(
+        AuditLog(
+            tenant_id=customer.tenant_id,
+            actor_id=str(owner.id),
+            actor_type="owner",
+            action="document.verify",
+            resource_type="document",
+            resource_id=str(doc.id),
+            diff_json={
+                "before": before,
+                "after": {
+                    "doc_number": doc.doc_number,
+                    "issuer": doc.issuer,
+                    "expires_at": doc.expires_at.isoformat() if doc.expires_at else None,
+                    "verified": bool(doc.verified),
+                },
+            },
+            created_at=real_now(),
+        )
+    )
     await session.commit()
     await session.refresh(doc)
-    return _doc_to_out(doc)
+
+    today = await clock_today(session, customer.tenant_id)
+    payload = _doc_to_out(doc, today)
+    payload["needs_review"] = not doc.verified
+    return payload
+
+
+@router.get("/{document_id}/renew")
+async def renew_document(
+    document_id: uuid.UUID,
+    owner: Annotated[OwnerAccount, Depends(get_current_owner)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> dict:
+    """What the Renew button shows: issuer, where to go, and what is already queued."""
+    customer = await _require_customer(owner, session)
+    doc = await _owned_document(document_id, customer, session)
+    today = await clock_today(session, customer.tenant_id)
+
+    prefix = expiry_key_prefix(doc.id)
+    queued = (
+        await session.execute(
+            select(MessageOutbox).where(
+                MessageOutbox.customer_id == customer.id,
+                MessageOutbox.status == "queued",
+                MessageOutbox.supersede_key.like(f"{prefix}%"),
+            )
+        )
+    ).scalars().first()
+    pending = (
+        await session.execute(
+            select(Proposal).where(
+                Proposal.customer_id == customer.id,
+                Proposal.status.in_(("pending", "approved", "held")),
+                Proposal.supersede_key.like(f"{prefix}%"),
+            )
+        )
+    ).scalars().first()
+
+    expiry = doc.expires_at
+    doc_type = _doc_type_value(doc)
+    return {
+        "document_id": str(doc.id),
+        "doc_type": doc_type,
+        "issuer": doc.issuer,
+        "doc_number": doc.doc_number,
+        "renewal_url": renewal_url(doc_type, doc_number=doc.doc_number),
+        "expiry_date": str(expiry) if expiry else None,
+        "days_to_expiry": (expiry - today).days if expiry else None,
+        "is_expired": bool(expiry and expiry < today),
+        "notice_days": notice_days(doc_type),
+        "reminder_queued": bool(queued or pending),
+        "reminder_status": (
+            queued.status if queued else (pending.status if pending else None)
+        ),
+    }
 
 
 @router.delete("/{document_id}", status_code=200)
@@ -161,13 +497,8 @@ async def delete_document(
     owner: Annotated[OwnerAccount, Depends(get_current_owner)],
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> dict:
-    customer = await _owner_customer(owner, session)
-    if not customer:
-        raise HTTPException(status_code=404, detail="Not found")
-
-    doc = await session.get(Document, document_id)
-    if not doc or doc.customer_id != customer.id:
-        raise HTTPException(status_code=404, detail="Not found")
+    customer = await _require_customer(owner, session)
+    doc = await _owned_document(document_id, customer, session)
 
     await session.delete(doc)
     await session.commit()

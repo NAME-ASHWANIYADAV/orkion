@@ -1,135 +1,138 @@
-"""Journey computations: lifecycle stage, health card, part wear, offer fit,
-warranty position, trade-in equity and the 12-month timeline.
+"""Journey computations: warranty position, lifecycle stage, the weekly health
+card, trade-in equity and the 12-month timeline.
 
-Every figure here is an estimate derived from the odometer, the service history
-and the way the car is driven. Estimates are returned as ranges wherever the
-owner will read them as a date, so an uncertain forecast never reads as a promise.
+Two rules hold this file together after the audit:
+
+1. **No date maths of its own.** Nothing here works out when a service is due.
+   `app.services.service_due.service_due()` is the only answer, and it is
+   passed in or fetched once and shared, so Home, the timeline and Owner 360
+   cannot drift apart.
+2. **Nothing here owns a figure another service owns.** Part wear, offers,
+   recalls and the season banner live in their own services. This file asks
+   them, lazily, and copes if one has not landed yet.
+
+Every date the owner reads is a range, so an uncertain forecast never reads as
+a promise. Every date comes from `app.services.clock`.
 """
 from __future__ import annotations
 
+import uuid
 from datetime import date, timedelta
 
-# Service interval the dealer works to, and the distance between visits.
-SERVICE_INTERVAL_KM = 10_000
-SERVICE_INTERVAL_DAYS = 365
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
-# Distance each part is expected to last under average use, before the road mix
-# and traffic corrections below are applied.
-PART_LIFE_KM = {
-    "front_brake_pads": 40_000,
-    "rear_brake_pads": 60_000,
-    "tyre_front_left": 45_000,
-    "tyre_front_right": 45_000,
-    "tyre_rear_left": 50_000,
-    "tyre_rear_right": 50_000,
-    "battery": 60_000,
-    "air_filter": 20_000,
-    "cabin_filter": 15_000,
-    "wipers": 25_000,
-    "clutch": 90_000,
-    "suspension": 80_000,
-}
+from app.models.document import Document
+from app.models.engine import Trip
+from app.models.service import Appointment, RepairOrder
+from app.services.service_due import daily_km
 
-PART_LABELS = {
-    "front_brake_pads": "Front brake pads",
-    "rear_brake_pads": "Rear brake pads",
-    "tyre_front_left": "Front-left tyre",
-    "tyre_front_right": "Front-right tyre",
-    "tyre_rear_left": "Rear-left tyre",
-    "tyre_rear_right": "Rear-right tyre",
-    "battery": "Battery",
-    "air_filter": "Engine air filter",
-    "cabin_filter": "Cabin air filter",
-    "wipers": "Wiper blades",
-    "clutch": "Clutch",
-    "suspension": "Suspension",
-}
+# The five layouts plus routine that Home can render. compute_stage returns one
+# of these keys and stores it on the twin.
+STAGES = (
+    "in_workshop",
+    "new_owner",
+    "warranty_ending",
+    "out_of_warranty",
+    "replacement_window",
+    "routine",
+)
 
-# Where each part sits on the car, for the vehicle profile diagram.
-PART_POSITIONS = {
-    "tyre_front_left": {"x": 0.22, "y": 0.30},
-    "tyre_front_right": {"x": 0.78, "y": 0.30},
-    "tyre_rear_left": {"x": 0.22, "y": 0.76},
-    "tyre_rear_right": {"x": 0.78, "y": 0.76},
-    "front_brake_pads": {"x": 0.50, "y": 0.22},
-    "rear_brake_pads": {"x": 0.50, "y": 0.84},
-    "battery": {"x": 0.35, "y": 0.14},
-    "air_filter": {"x": 0.65, "y": 0.14},
-    "cabin_filter": {"x": 0.50, "y": 0.50},
-    "wipers": {"x": 0.50, "y": 0.34},
-    "clutch": {"x": 0.42, "y": 0.60},
-    "suspension": {"x": 0.60, "y": 0.60},
+# A car delivered inside this window with no visit yet is still a new owner.
+NEW_OWNER_DAYS = 180
+
+# Document types the owner thinks of as renewals.
+RENEWAL_DOC_TYPES = ("insurance", "puc", "registration", "fastag")
+
+DOC_LABELS = {
+    "insurance": "Insurance renewal",
+    "puc": "PUC certificate renewal",
+    "registration": "Registration renewal",
+    "fastag": "FASTag renewal",
+    "warranty_card": "Warranty card",
+    "other": "Document renewal",
 }
 
 
-def _status_from_remaining(pct_used: float) -> str:
-    if pct_used >= 0.9:
-        return "due"
-    if pct_used >= 0.7:
-        return "watch"
-    return "good"
+def _enum(value) -> str:
+    return value.value if hasattr(value, "value") else str(value)
 
 
-def _wear_multiplier(part: str, twin) -> float:
-    """How much faster this part wears for this owner than for an average one.
-
-    Brakes and the clutch go first in stop-and-go traffic; tyres and suspension
-    suffer on rough roads; highway kilometres are gentler on everything.
-    """
-    highway = (twin.highway_ratio if twin and twin.highway_ratio is not None else 0.5)
-    rough = (twin.rough_road_exposure if twin and twin.rough_road_exposure is not None else 0.0)
-    city = 1.0 - highway
-
-    m = 1.0
-    if "brake" in part or part == "clutch":
-        m += city * 0.6 - highway * 0.2
-    if "tyre" in part:
-        m += rough * 0.5 + highway * 0.1
-    if part == "suspension":
-        m += rough * 0.8
-    if part in ("air_filter", "cabin_filter"):
-        m += rough * 0.3
-    return max(m, 0.5)
+# ── the services other agents own ─────────────────────────────────────────────
+#
+# Imported inside each wrapper so this module still imports cleanly while those
+# files are being written, and picks them up the moment they land.
 
 
-def _km_since_last_service(odometer_km: int, repair_orders: list) -> int:
-    readings = [ro.odometer_in for ro in repair_orders if ro.odometer_in]
-    if not readings:
-        return odometer_km
-    return max(odometer_km - max(readings), 0)
+# Part cards that want the owner's attention. `watch_soon` is part_health's
+# middle status; `watch` is accepted too so a rename there cannot silently
+# empty the health card.
+PART_ATTENTION = ("due", "watch_soon", "watch")
 
 
-def _last_service(repair_orders: list):
-    dated = [ro for ro in repair_orders if ro.close_date or ro.open_date]
-    if not dated:
-        return None
-    return max(dated, key=lambda ro: ro.close_date or ro.open_date)
-
-
-def _daily_km(vehicle, twin) -> float:
-    if twin and twin.avg_daily_km:
-        return float(twin.avg_daily_km)
-    return float(vehicle.estimated_daily_km or 20.0)
-
-
-def _date_range(days_out: float, spread: float = 0.2) -> dict:
-    """Turn a number of days into a from/to range, so an estimate is never shown
-    as a single certain date."""
-    days_out = max(days_out, 0)
-    low = int(days_out * (1 - spread))
-    high = int(days_out * (1 + spread)) + 3
+def _part_view(card: dict) -> dict:
+    """The few fields Home and the timeline need off a part-health card, read
+    through one accessor so the shape lives in one place."""
+    window = card.get("estimated_due") or {}
     return {
-        "from": (date.today() + timedelta(days=low)).isoformat(),
-        "to": (date.today() + timedelta(days=high)).isoformat(),
+        "key": card.get("key") or card.get("part"),
+        "label": card.get("label"),
+        "status": card.get("status") or "good",
+        "used_pct": card.get("life_used_pct", card.get("percent_used", 0)) or 0,
+        "date_from": card.get("check_from") or window.get("from"),
+        "date_to": card.get("check_to") or window.get("to"),
+        "action_label": card.get("action_label") or card.get("action"),
+        "limit": card.get("limit"),
+        "warranty_covered": card.get("warranty_covered"),
     }
+
+
+async def part_health(db: AsyncSession, *, vehicle, twin, odometer_km: int, today: date) -> list[dict]:
+    try:
+        from app.services.part_health import build_part_health
+    except ImportError:
+        return []
+    return await build_part_health(
+        db, vehicle=vehicle, twin=twin, odometer_km=odometer_km, today=today
+    )
+
+
+async def offers_for(
+    db: AsyncSession, *, customer, vehicle, twin, odometer_km: int, today: date
+) -> list[dict]:
+    try:
+        from app.services.offers import live_offers
+    except ImportError:
+        return []
+    return await live_offers(
+        db, customer=customer, vehicle=vehicle, twin=twin, odometer_km=odometer_km, today=today
+    )
+
+
+async def recalls_for(db: AsyncSession, *, vehicle_id: uuid.UUID) -> list[dict]:
+    try:
+        from app.services.recalls import open_recalls
+    except ImportError:
+        return []
+    return await open_recalls(db, vehicle_id=vehicle_id)
+
+
+async def season_for(
+    db: AsyncSession, *, tenant_id: uuid.UUID | None, city: str | None, today: date
+) -> dict | None:
+    try:
+        from app.services.weather import season_banner
+    except ImportError:
+        return None
+    return await season_banner(db, tenant_id=tenant_id, city=city, today=today)
 
 
 # ── Warranty (F6) ─────────────────────────────────────────────────────────────
 
 
-def compute_warranty(vehicle, odometer_km: int, detailed: bool = False) -> dict:
+def compute_warranty(vehicle, *, odometer_km: int, today: date, detailed: bool = False) -> dict:
     """Warranty position by time and by estimated distance, whichever ends first."""
-    today = date.today()
     expiry = vehicle.warranty_expiry_date
     limit_km = vehicle.warranty_distance_km
 
@@ -173,21 +176,21 @@ def compute_warranty(vehicle, odometer_km: int, detailed: bool = False) -> dict:
     if not detailed:
         return result
 
-    covered = [
+    result["covered"] = [
         "Engine and transmission",
         "Electricals and electronics",
         "Air conditioning",
         "Steering and suspension components",
         "Manufacturing defects",
     ]
-    not_covered = [
+    result["not_covered"] = [
         "Wear items: brake pads, wipers, filters, clutch plate",
         "Tyres and the battery (these carry their own maker's cover)",
         "Damage from an accident or misuse",
         "Routine service labour and consumables",
     ]
     if stage == "expired":
-        plans = [
+        result["plans"] = [
             {
                 "name": "Value service package",
                 "detail": "Three scheduled services at a fixed price, with parts included.",
@@ -200,7 +203,7 @@ def compute_warranty(vehicle, odometer_km: int, detailed: bool = False) -> dict:
             },
         ]
     else:
-        plans = [
+        result["plans"] = [
             {
                 "name": "Extended warranty — 2 years",
                 "detail": "Carries the same cover 2 years or 40,000 km past the current limit.",
@@ -212,291 +215,200 @@ def compute_warranty(vehicle, odometer_km: int, detailed: bool = False) -> dict:
                 "price_from": 14999,
             },
         ]
-
-    result["covered"] = covered
-    result["not_covered"] = not_covered
-    result["plans"] = plans
     return result
 
 
 # ── Lifecycle stage (F17) ─────────────────────────────────────────────────────
 
+_STAGE_COPY = {
+    "in_workshop": (
+        "Your car is in the workshop",
+        "We will keep you posted as the work moves along.",
+    ),
+    "new_owner": (
+        "Welcome to your new car",
+        "Let us get your glovebox filled and your first service booked.",
+    ),
+    "warranty_ending": (
+        "Your warranty is ending soon",
+        "Here is what stops being covered, and the plans that extend it.",
+    ),
+    "out_of_warranty": (
+        "Out of warranty",
+        "Value service packages and clear estimates, with no surprises.",
+    ),
+    "replacement_window": (
+        "You are in the upgrade window",
+        "Your car is worth more than what is left on the loan.",
+    ),
+    "routine": (
+        "Everything on track",
+        "Here is your car this week and what is coming up.",
+    ),
+}
 
-def compute_stage(vehicle, warranty: dict, repair_orders: list, twin) -> dict:
-    """Which of the five home-screen layouts this owner should see."""
-    if twin and twin.in_workshop:
-        return {
-            "key": "in_workshop",
-            "title": "Your car is in the workshop",
-            "subtitle": "We will keep you posted as the work moves along.",
-        }
+
+async def compute_stage(
+    db: AsyncSession,
+    *,
+    vehicle,
+    twin,
+    warranty: dict,
+    repair_orders: list,
+    today: date,
+    due: dict | None = None,
+) -> dict:
+    """Which of the home layouts this owner sees — and store it on the twin, so
+    the console, the stored twin and the app never disagree about the stage."""
+    key = _stage_key(
+        vehicle=vehicle, twin=twin, warranty=warranty, repair_orders=repair_orders, today=today
+    )
+    title, subtitle = _STAGE_COPY[key]
+
+    if twin is not None and twin.stage != key:
+        twin.stage = key
+        await db.flush()
+
+    result = {"key": key, "title": title, "subtitle": subtitle}
+    if due is not None and key in ("routine", "new_owner") and due.get("overdue"):
+        result["subtitle"] = "Your service is past due — let us get it booked."
+    return result
+
+
+def _stage_key(*, vehicle, twin, warranty: dict, repair_orders: list, today: date) -> str:
+    if twin is not None and twin.in_workshop:
+        return "in_workshop"
 
     serviced = [ro for ro in repair_orders if ro.close_date]
     delivery = vehicle.delivery_date
-    new_owner = (
-        not serviced
-        and delivery is not None
-        and (date.today() - delivery).days <= 180
-    )
-    if new_owner:
-        return {
-            "key": "new_owner",
-            "title": "Welcome to your new car",
-            "subtitle": "Let us get your glovebox filled and your first service booked.",
-        }
+    if not serviced and delivery is not None and (today - delivery).days <= NEW_OWNER_DAYS:
+        return "new_owner"
 
     stage = warranty.get("stage")
     if stage == "ending":
-        return {
-            "key": "warranty_ending",
-            "title": "Your warranty is ending soon",
-            "subtitle": "Here is what stops being covered, and the plans that extend it.",
-        }
+        return "warranty_ending"
     if stage == "expired":
-        age_years = (date.today() - delivery).days / 365 if delivery else 0
-        if age_years >= 4:
-            return {
-                "key": "replacement_window",
-                "title": "You are in the upgrade window",
-                "subtitle": "Your car is worth more than what is left on the loan.",
-            }
-        return {
-            "key": "out_of_warranty",
-            "title": "Out of warranty",
-            "subtitle": "Value service packages and clear estimates, with no surprises.",
-        }
-
-    return {
-        "key": "routine",
-        "title": "Everything on track",
-        "subtitle": "Here is your car this week and what is coming up.",
-    }
+        age_years = (today - delivery).days / 365 if delivery else 0
+        return "replacement_window" if age_years >= 4 else "out_of_warranty"
+    return "routine"
 
 
 # ── Weekly health card (F17) ──────────────────────────────────────────────────
 
 
-def build_health_card(vehicle, twin, odometer_km: int, repair_orders: list) -> dict:
-    """This week in one card: distance, road mix, and anything that changed status."""
-    daily = _daily_km(vehicle, twin)
-    km_this_week = int(daily * 7)
-    highway = twin.highway_ratio if twin and twin.highway_ratio is not None else 0.5
-    rough = twin.rough_road_exposure if twin and twin.rough_road_exposure is not None else 0.0
-    traffic = (twin.traffic_intensity if twin else None) or (
-        "heavy" if highway < 0.35 else "light" if highway > 0.7 else "moderate"
+async def build_health_card(
+    db: AsyncSession,
+    *,
+    vehicle,
+    twin,
+    odometer_km: int,
+    due: dict,
+    today: date,
+) -> dict:
+    """This week in one card: distance, road mix, traffic, and what needs a look.
+
+    The distance comes from logged trips when there are any, and falls back to
+    the owner's average pace when there are not. The caller is responsible for
+    withholding this card when driving-insights consent is off — see
+    `app/api/journey.py`.
+    """
+    pace = daily_km(vehicle, twin)
+    since = today - timedelta(days=7)
+
+    trips = list(
+        (
+            await db.execute(
+                select(Trip).where(
+                    Trip.vehicle_id == vehicle.id,
+                    Trip.started_at >= since,
+                )
+            )
+        )
+        .scalars()
+        .all()
     )
+    if trips:
+        km_this_week = int(sum(float(t.distance_km or 0) for t in trips))
+        total_km = sum(float(t.distance_km or 0) for t in trips) or 1.0
+        highway = sum(float(t.highway_ratio or 0) * float(t.distance_km or 0) for t in trips) / total_km
+        rough = sum(float(t.rough_score or 0) * float(t.distance_km or 0) for t in trips) / total_km
+        slow_min = sum(int(t.slow_traffic_min or 0) for t in trips)
+        drive_min = sum(int(t.duration_min or 0) for t in trips) or 1
+        slow_share = slow_min / drive_min
+        traffic = "heavy" if slow_share >= 0.4 else "light" if slow_share <= 0.15 else "moderate"
+        source = "trips"
+    else:
+        km_this_week = int(pace * 7)
+        highway = twin.highway_ratio if twin and twin.highway_ratio is not None else 0.5
+        rough = twin.rough_road_exposure if twin and twin.rough_road_exposure is not None else 0.0
+        traffic = (twin.traffic_intensity if twin else None) or (
+            "heavy" if highway < 0.35 else "light" if highway > 0.7 else "moderate"
+        )
+        source = "estimate"
 
-    parts = build_part_health(vehicle, twin, odometer_km, repair_orders)
-    attention = [p for p in parts if p["status"] in ("due", "watch")]
-    attention.sort(key=lambda p: p["percent_used"], reverse=True)
-
-    km_since = _km_since_last_service(odometer_km, repair_orders)
-    km_to_service = max(SERVICE_INTERVAL_KM - km_since, 0)
-    days_to_service = int(km_to_service / daily) if daily > 0 else None
+    parts = [
+        _part_view(p)
+        for p in await part_health(
+            db, vehicle=vehicle, twin=twin, odometer_km=odometer_km, today=today
+        )
+    ]
+    attention = [p for p in parts if p["status"] in PART_ATTENTION]
+    attention.sort(key=lambda p: p["used_pct"], reverse=True)
 
     if attention:
         head = attention[0]
-        headline = f"{head['label']} is at {head['percent_used']}% of its expected life."
+        headline = f"{head['label']} is at {head['used_pct']}% of its expected life."
+    elif due.get("overdue"):
+        headline = "Your service is past due."
     else:
         headline = "Nothing needs attention."
 
     return {
         "km_this_week": km_this_week,
         "road_mix": {
-            "highway_pct": int(highway * 100),
-            "city_pct": int((1 - highway) * 100),
+            "highway_pct": int(round(highway * 100)),
+            "city_pct": int(round((1 - highway) * 100)),
         },
         "traffic": traffic,
-        "rough_road_pct": int(rough * 100),
+        "rough_road_pct": int(round(rough * 100)),
+        "trips_counted": len(trips),
+        "source": source,
         "headline": headline,
         "needs_attention": [
-            {"part": p["part"], "label": p["label"], "status": p["status"]} for p in attention[:3]
+            {
+                "part": p["key"],
+                "label": p["label"],
+                "status": p["status"],
+                "life_used_pct": p["used_pct"],
+                "action_label": p["action_label"],
+            }
+            for p in attention[:3]
         ],
+        # The same numbers service_due() gave every other screen — never a
+        # second calculation.
         "next_service": {
-            "km_remaining": km_to_service,
-            "estimated": _date_range(days_to_service) if days_to_service is not None else None,
+            "due_from": due["due_from"],
+            "due_to": due["due_to"],
+            "km_remaining": due["km_remaining"],
+            "days_remaining": due["days_remaining"],
+            "limit": due["limit"],
+            "booked": due["booked"] is not None,
         },
     }
-
-
-# ── Part health (F13) ─────────────────────────────────────────────────────────
-
-
-def build_part_health(vehicle, twin, odometer_km: int, repair_orders: list) -> list[dict]:
-    """A health card per part: how much life it has used, what it measured at the
-    last visit, and when it is likely to need attention at this owner's pace."""
-    last = _last_service(repair_orders)
-    last_odo = last.odometer_in if last and last.odometer_in else (vehicle.odometer_at_delivery or 0)
-    last_date = (last.close_date or last.open_date) if last else vehicle.delivery_date
-    daily = _daily_km(vehicle, twin)
-
-    cards = []
-    for part, base_life in PART_LIFE_KM.items():
-        life = base_life / _wear_multiplier(part, twin)
-        used = min(odometer_km / life, 1.5) if life > 0 else 0.0
-        km_remaining = max(int(life - odometer_km), 0)
-        days_out = km_remaining / daily if daily > 0 else 0
-
-        cards.append(
-            {
-                "part": part,
-                "label": PART_LABELS[part],
-                "status": _status_from_remaining(used),
-                "percent_used": int(min(used, 1.0) * 100),
-                "km_remaining": km_remaining,
-                "expected_life_km": int(life),
-                "last_measured_odometer_km": last_odo,
-                "last_measured_date": last_date.isoformat() if last_date else None,
-                "estimated_due": _date_range(days_out) if km_remaining > 0 else None,
-                "position": PART_POSITIONS.get(part, {"x": 0.5, "y": 0.5}),
-                "action": _part_action(part, _status_from_remaining(used)),
-            }
-        )
-
-    order = {"due": 0, "watch": 1, "good": 2}
-    cards.sort(key=lambda c: (order[c["status"]], -c["percent_used"]))
-    return cards
-
-
-def _part_action(part: str, status: str) -> str | None:
-    if status == "good":
-        return None
-    if "tyre" in part:
-        return "Book a tyre check"
-    if "brake" in part:
-        return "Book a brake check"
-    if "filter" in part:
-        return "Add to the next service"
-    if part == "battery":
-        return "Book a battery test"
-    if part == "wipers":
-        return "Replace at the next visit"
-    return "Book an inspection"
-
-
-# ── Accessory offers (F5) ─────────────────────────────────────────────────────
-
-# The dealer's offer-fit rules. Each names the signal it reads, the accessories
-# it suggests, and the reason the owner sees in plain words.
-OFFER_RULES = [
-    {
-        "id": "rough_roads",
-        "signal": lambda ctx: ctx["rough"] >= 0.25,
-        "score": lambda ctx: 0.5 + ctx["rough"],
-        "title": "Mud flaps and underbody guard",
-        "reason": lambda ctx: (
-            f"About {int(ctx['rough'] * 100)} rough stretches every 100 km on your drives — "
-            "these protect the paint and underbody."
-        ),
-        "price": 4499,
-        "category": "protection",
-    },
-    {
-        "id": "highway",
-        "signal": lambda ctx: ctx["highway"] >= 0.6,
-        "score": lambda ctx: 0.4 + ctx["highway"] * 0.6,
-        "title": "Tyre inflator and emergency kit",
-        "reason": lambda ctx: (
-            f"{int(ctx['highway'] * 100)}% of your driving is highway — "
-            "worth carrying for long runs."
-        ),
-        "price": 3299,
-        "category": "safety",
-    },
-    {
-        "id": "highway_luggage",
-        "signal": lambda ctx: ctx["highway"] >= 0.7,
-        "score": lambda ctx: 0.3 + ctx["highway"] * 0.5,
-        "title": "Roof carrier and boot organiser",
-        "reason": lambda ctx: "Long highway drives — ready for luggage.",
-        "price": 7999,
-        "category": "utility",
-    },
-    {
-        "id": "city_parking",
-        "signal": lambda ctx: ctx["highway"] <= 0.4,
-        "score": lambda ctx: 0.5 + (1 - ctx["highway"]) * 0.5,
-        "title": "Parking sensors and camera",
-        "reason": lambda ctx: (
-            f"{int((1 - ctx['highway']) * 100)}% city driving with tight parking — "
-            "fewer scrapes."
-        ),
-        "price": 8999,
-        "category": "convenience",
-    },
-    {
-        "id": "monsoon",
-        "signal": lambda ctx: ctx["month"] in (6, 7, 8, 9),
-        "score": lambda ctx: 0.9,
-        "title": "Wiper blades, door visors and all-weather mats",
-        "reason": lambda ctx: "The monsoon is close — clear view and a dry cabin in the rains.",
-        "price": 5499,
-        "category": "seasonal",
-    },
-    {
-        "id": "heat",
-        "signal": lambda ctx: ctx["month"] in (3, 4, 5),
-        "score": lambda ctx: 0.85,
-        "title": "Cabin air filter and car body cover",
-        "reason": lambda ctx: "Summer ahead — cooler, cleaner air in the hot months.",
-        "price": 3999,
-        "category": "seasonal",
-    },
-    {
-        "id": "winter",
-        "signal": lambda ctx: ctx["month"] in (11, 12, 1),
-        "score": lambda ctx: 0.8,
-        "title": "Battery check and all-weather mats",
-        "reason": lambda ctx: "Cold mornings are hard on a battery — worth a load test.",
-        "price": 2999,
-        "category": "seasonal",
-    },
-]
-
-
-def build_offers(vehicle, twin, odometer_km: int) -> list[dict]:
-    """Score every offer rule against this owner and return the best fits, each
-    carrying the reason it was chosen. At most three, highest score first."""
-    ctx = {
-        "highway": twin.highway_ratio if twin and twin.highway_ratio is not None else 0.5,
-        "rough": twin.rough_road_exposure if twin and twin.rough_road_exposure is not None else 0.0,
-        "month": date.today().month,
-        "odometer_km": odometer_km,
-    }
-
-    offers = []
-    for rule in OFFER_RULES:
-        if not rule["signal"](ctx):
-            continue
-        offers.append(
-            {
-                "id": rule["id"],
-                "title": rule["title"],
-                "reason": rule["reason"](ctx),
-                "price": rule["price"],
-                "category": rule["category"],
-                "score": round(rule["score"](ctx), 3),
-                "fit_at": "Can be fitted at your next visit.",
-            }
-        )
-
-    offers.sort(key=lambda o: o["score"], reverse=True)
-    return offers[:3]
 
 
 # ── Trade-in window (F7) ──────────────────────────────────────────────────────
 
 
-def compute_tradein(vehicle, valuation, deal, odometer_km: int) -> dict:
+def compute_tradein(vehicle, valuation, deal, *, odometer_km: int, today: date) -> dict:
     """The upgrade window: a value range from the valuation (or a depreciation
-    estimate when none is on file), the loan payoff, and the equity between them."""
+    estimate when none is on file), the loan payoff, and the equity between."""
     if valuation is not None:
         low, high = float(valuation.estimated_low), float(valuation.estimated_high)
         source = valuation.source
     else:
-        # Straight-line depreciation off the sale price, with a distance penalty.
         base = float(deal.sale_price) if deal and deal.sale_price else 800_000.0
-        years = (date.today() - vehicle.delivery_date).days / 365 if vehicle.delivery_date else 1
+        years = (today - vehicle.delivery_date).days / 365 if vehicle.delivery_date else 1
         retained = max(0.85**years, 0.25)
         km_penalty = max(1 - (odometer_km / 200_000) * 0.25, 0.75)
         mid = base * retained * km_penalty
@@ -507,8 +419,7 @@ def compute_tradein(vehicle, valuation, deal, odometer_km: int) -> dict:
     equity_low = low - payoff
     equity_high = high - payoff
 
-    years_owned = (date.today() - vehicle.delivery_date).days / 365 if vehicle.delivery_date else 0
-    # The window opens once there is equity to put into the next car.
+    years_owned = (today - vehicle.delivery_date).days / 365 if vehicle.delivery_date else 0
     is_open = equity_low > 0 and years_owned >= 2.5
 
     return {
@@ -522,6 +433,7 @@ def compute_tradein(vehicle, valuation, deal, odometer_km: int) -> dict:
         "source": source,
         "odometer_km": odometer_km,
         "years_owned": round(years_owned, 1),
+        "rule_ids": ["tradein.positive_equity"] if is_open else [],
         "note": (
             "A range, not a promise — the final figure comes from an inspection at the store."
         ),
@@ -531,149 +443,267 @@ def compute_tradein(vehicle, valuation, deal, odometer_km: int) -> dict:
 # ── 12-month timeline (F17) ───────────────────────────────────────────────────
 
 
-def build_timeline(
+def _item(
+    *,
+    item_id: str,
+    kind: str,
+    title: str,
+    subtitle: str,
+    date_from: date | str,
+    date_to: date | str | None,
+    status: str,
+    reason: str,
+    source: str,
+) -> dict:
+    return {
+        "id": item_id,
+        "kind": kind,
+        "title": title,
+        "subtitle": subtitle,
+        "date_from": date_from if isinstance(date_from, str) else date_from.isoformat(),
+        "date_to": (
+            None if date_to is None else (date_to if isinstance(date_to, str) else date_to.isoformat())
+        ),
+        "status": status,
+        "reason": reason,
+        "source": source,
+    }
+
+
+async def build_timeline(
+    db: AsyncSession,
     *,
     vehicle,
     twin,
     odometer_km: int,
-    repair_orders: list,
-    documents: list,
-    appointments: list,
+    due: dict,
     warranty: dict,
     tradein: dict,
+    today: date,
     months: int = 12,
 ) -> list[dict]:
-    """Every dated thing the owner and their advisor should see, in one list:
-    booked visits, the next service, part checks, document renewals, the warranty
-    end and the upgrade window."""
-    today = date.today()
+    """The next N months as one plan, built on read from the source tables.
+
+    Reads the service due range from `service_due()`, part checks from part
+    health, insurance and PUC expiry from documents, the warranty end from the
+    vehicle, every booking from appointments, declined work from repair-order
+    notes, and the upgrade window from the valuation. Nothing is cached, so the
+    plan always matches what the other screens show.
+    """
     horizon = today + timedelta(days=months * 31)
     items: list[dict] = []
 
+    # ── the service due range, from the one source of truth ──
+    booked = due.get("booked")
+    service_status = "booked" if booked else ("overdue" if due.get("overdue") else "estimated")
+    if date.fromisoformat(due["due_from"]) <= horizon:
+        if booked:
+            at = f" at {booked['time']}" if booked.get("time") else ""
+            subtitle = f"Booked for {date.fromisoformat(booked['date']).strftime('%d %b')}{at}."
+        elif due.get("overdue"):
+            subtitle = f"About {abs(due['km_remaining']):,} km past the interval."
+        elif due["limit"] == "distance":
+            subtitle = f"About {due['km_remaining']:,} km away at the rate you drive."
+        else:
+            subtitle = "12 months since your last service."
+        items.append(
+            _item(
+                item_id=f"service:{vehicle.id}",
+                kind="service",
+                title="Next scheduled service",
+                subtitle=subtitle,
+                date_from=booked["date"] if booked else due["due_from"],
+                date_to=None if booked else due["due_to"],
+                status=service_status,
+                reason=(due.get("plain") or [""])[0],
+                source="service_due",
+            )
+        )
+
+    # ── every booking (the due item above already covers the one it names) ──
+    booked_id = booked["appointment_id"] if booked else None
+    appointments = list(
+        (
+            await db.execute(
+                select(Appointment)
+                .options(selectinload(Appointment.slot))
+                .where(Appointment.vehicle_id == vehicle.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
     for appt in appointments:
-        slot = getattr(appt, "slot", None)
+        slot = appt.slot
         when = getattr(slot, "slot_date", None)
         if not when or when > horizon:
             continue
-        status = appt.status.value if hasattr(appt.status, "value") else str(appt.status)
-        if status in ("cancelled",):
+        raw = _enum(appt.status)
+        if raw in ("cancelled", "no_show") or str(appt.id) == booked_id:
             continue
+        status = "booked" if raw in ("pending", "confirmed") else raw
+        at = f" at {slot.slot_time.strftime('%H:%M')}" if getattr(slot, "slot_time", None) else ""
         items.append(
-            {
-                "kind": "booking",
-                "title": "Service visit booked",
-                "detail": f"{when.strftime('%d %b')}"
-                + (f" at {slot.slot_time.strftime('%H:%M')}" if getattr(slot, "slot_time", None) else ""),
-                "date": when.isoformat(),
-                "date_to": None,
-                "status": status,
-                "action": "See booking",
-            }
-        )
-
-    daily = _daily_km(vehicle, twin)
-    km_since = _km_since_last_service(odometer_km, repair_orders)
-    km_to_service = max(SERVICE_INTERVAL_KM - km_since, 0)
-    if daily > 0:
-        svc = _date_range(km_to_service / daily)
-        if date.fromisoformat(svc["from"]) <= horizon:
-            items.append(
-                {
-                    "kind": "service",
-                    "title": "Next scheduled service",
-                    "detail": f"About {km_to_service:,} km away at your current driving.",
-                    "date": svc["from"],
-                    "date_to": svc["to"],
-                    "status": "estimated",
-                    "action": "Book",
-                }
+            _item(
+                item_id=f"booking:{appt.id}",
+                kind="booking",
+                title=f"{(appt.service_type or 'routine').replace('_', ' ').title()} visit",
+                subtitle=f"{when.strftime('%d %b')}{at}.",
+                date_from=when,
+                date_to=None,
+                status=status,
+                reason="You booked this visit.",
+                source="appointments",
             )
-
-    for part in build_part_health(vehicle, twin, odometer_km, repair_orders):
-        if part["status"] == "good" or not part["estimated_due"]:
-            continue
-        due_from = date.fromisoformat(part["estimated_due"]["from"])
-        if due_from > horizon:
-            continue
-        items.append(
-            {
-                "kind": "part_check",
-                "title": f"{part['label']} check",
-                "detail": f"At {part['percent_used']}% of expected life.",
-                "date": part["estimated_due"]["from"],
-                "date_to": part["estimated_due"]["to"],
-                "status": part["status"],
-                "action": part["action"] or "Book",
-            }
         )
 
+    # ── part checks ──
+    for card in await part_health(
+        db, vehicle=vehicle, twin=twin, odometer_km=odometer_km, today=today
+    ):
+        part = _part_view(card)
+        if part["status"] not in PART_ATTENTION or not part["date_from"]:
+            continue
+        if date.fromisoformat(part["date_from"]) > horizon:
+            continue
+        by = "how far you have driven" if part["limit"] == "distance" else "its age"
+        items.append(
+            _item(
+                item_id=f"part:{part['key']}",
+                kind="part_check",
+                title=f"{part['label']} check",
+                subtitle=f"At {part['used_pct']}% of expected life.",
+                date_from=part["date_from"],
+                date_to=part["date_to"],
+                status=part["status"],
+                reason=f"Due on {by} before anything else.",
+                source="part_health",
+            )
+        )
+
+    # ── insurance, PUC and the other renewals ──
+    documents = list(
+        (await db.execute(select(Document).where(Document.vehicle_id == vehicle.id)))
+        .scalars()
+        .all()
+    )
     for doc in documents:
         if not doc.expires_at or doc.expires_at > horizon:
             continue
-        doc_type = doc.doc_type.value if hasattr(doc.doc_type, "value") else str(doc.doc_type)
+        doc_type = _enum(doc.doc_type)
         items.append(
-            {
-                "kind": "document",
-                "title": f"{doc_type.replace('_', ' ').title()} renewal",
-                "detail": f"Expires {doc.expires_at.strftime('%d %b %Y')}.",
-                "date": doc.expires_at.isoformat(),
-                "date_to": None,
-                "status": "expired" if doc.expires_at < today else "upcoming",
-                "action": "Renew",
-            }
+            _item(
+                item_id=f"document:{doc.id}",
+                kind="document",
+                title=DOC_LABELS.get(doc_type, f"{doc_type.replace('_', ' ').title()} renewal"),
+                subtitle=f"Expires {doc.expires_at.strftime('%d %b %Y')}.",
+                date_from=doc.expires_at,
+                date_to=None,
+                status="expired" if doc.expires_at < today else "upcoming",
+                reason="Read off the document in your glovebox.",
+                source="documents",
+            )
         )
 
+    # ── warranty end ──
     if warranty.get("expiry_date"):
         expiry = date.fromisoformat(warranty["expiry_date"])
-        if today <= expiry <= horizon:
+        if expiry <= horizon:
             by = warranty.get("limited_by")
-            detail = "Cover ends by time."
             if by == "distance" and warranty.get("km_remaining") is not None:
-                detail = f"Cover ends by distance — about {warranty['km_remaining']:,} km left."
+                subtitle = f"Cover ends by distance — about {warranty['km_remaining']:,} km left."
+            else:
+                subtitle = "Cover ends by time."
             items.append(
-                {
-                    "kind": "warranty",
-                    "title": "Warranty ends",
-                    "detail": detail,
-                    "date": expiry.isoformat(),
-                    "date_to": None,
-                    "status": "upcoming",
-                    "action": "See options",
-                }
+                _item(
+                    item_id=f"warranty:{vehicle.id}",
+                    kind="warranty",
+                    title="Warranty ends",
+                    subtitle=subtitle,
+                    date_from=expiry,
+                    date_to=None,
+                    status="expired" if expiry < today else "upcoming",
+                    reason="warranty.near_expiry" if expiry >= today else "Cover has ended.",
+                    source="vehicle.warranty",
+                )
             )
 
+    # ── work the owner declined at a past visit ──
+    repair_orders = list(
+        (await db.execute(select(RepairOrder).where(RepairOrder.vehicle_id == vehicle.id)))
+        .scalars()
+        .all()
+    )
     for ro in repair_orders:
         notes = (ro.notes or "").lower()
-        if "declined" in notes or "deferred" in notes:
-            when = (ro.close_date or ro.open_date)
-            items.append(
-                {
-                    "kind": "declined_work",
-                    "title": "Work declined at the last visit",
-                    "detail": ro.notes or "",
-                    "date": (when or today).isoformat(),
-                    "date_to": None,
-                    "status": "open",
-                    "action": "See options",
-                }
-            )
-
-    if tradein.get("open"):
-        when = today + timedelta(days=30)
+        if "declined" not in notes and "deferred" not in notes:
+            continue
+        when = ro.close_date or ro.open_date or today
         items.append(
-            {
-                "kind": "tradein",
-                "title": "Upgrade window",
-                "detail": (
-                    f"Your car is worth about ₹{tradein['value_low']:,}–₹{tradein['value_high']:,}, "
-                    f"with ₹{tradein['loan_payoff']:,} left on the loan."
-                ),
-                "date": when.isoformat(),
-                "date_to": None,
-                "status": "open",
-                "action": "See options",
-            }
+            _item(
+                item_id=f"declined:{ro.id}",
+                kind="declined_work",
+                title="Work declined at an earlier visit",
+                subtitle=ro.notes or "",
+                date_from=when,
+                date_to=None,
+                status="open",
+                reason=f"Noted on repair order {ro.ro_number}.",
+                source="repair_orders.notes",
+            )
         )
 
-    items.sort(key=lambda i: i["date"])
+    # ── the upgrade window ──
+    if tradein.get("open"):
+        items.append(
+            _item(
+                item_id=f"tradein:{vehicle.id}",
+                kind="tradein",
+                title="Upgrade window",
+                subtitle=(
+                    f"Worth about ₹{tradein['value_low']:,}–₹{tradein['value_high']:,}, "
+                    f"with ₹{tradein['loan_payoff']:,} left on the loan."
+                ),
+                date_from=today,
+                date_to=today + timedelta(days=90),
+                status="open",
+                reason="Your car is worth more than what is left on the loan.",
+                source="valuation",
+            )
+        )
+
+    items.sort(key=lambda i: i["date_from"])
     return items
+
+
+# ── renewals strip, shared by Home ────────────────────────────────────────────
+
+
+async def build_renewals(db: AsyncSession, *, vehicle, today: date, within_days: int = 60) -> list[dict]:
+    """Documents coming up for renewal, or already lapsed."""
+    documents = list(
+        (await db.execute(select(Document).where(Document.vehicle_id == vehicle.id)))
+        .scalars()
+        .all()
+    )
+    out = []
+    for doc in documents:
+        if not doc.expires_at:
+            continue
+        days = (doc.expires_at - today).days
+        if days > within_days:
+            continue
+        doc_type = _enum(doc.doc_type)
+        out.append(
+            {
+                "id": str(doc.id),
+                "doc_type": doc_type,
+                "label": DOC_LABELS.get(doc_type, doc_type.replace("_", " ").title()),
+                "expires_at": doc.expires_at.isoformat(),
+                "days_to_expiry": days,
+                "status": "expired" if days < 0 else "due_soon",
+                "verified": bool(doc.verified),
+            }
+        )
+    out.sort(key=lambda d: d["days_to_expiry"])
+    return out

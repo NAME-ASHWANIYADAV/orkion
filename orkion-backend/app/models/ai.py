@@ -50,6 +50,8 @@ class OwnerTwin(Base, UUIDMixin, TimestampMixin):
     loyalty_points: Mapped[int] = mapped_column(Integer, default=0)
 
     has_open_complaint: Mapped[bool] = mapped_column(Boolean, default=False)
+    stage: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    open_complaint_case_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     in_workshop: Mapped[bool] = mapped_column(Boolean, default=False)
     holdout_group: Mapped[bool] = mapped_column(Boolean, default=False)
     extended_json: Mapped[dict] = mapped_column(JSON, default=dict)
@@ -65,6 +67,8 @@ class Conversation(Base, UUIDMixin, TimestampMixin):
     status: Mapped[str] = mapped_column(String(20), default="active")
     assigned_staff_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("staff_users.id"), nullable=True)
     ai_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    held_by_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    held_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     messages: Mapped[list["Message"]] = relationship("Message", back_populates="conversation", order_by="Message.created_at")
 
@@ -77,6 +81,8 @@ class Message(Base, UUIDMixin):
     content: Mapped[str] = mapped_column(Text, nullable=False)
     channel: Mapped[str | None] = mapped_column(String(20), nullable=True)
     metadata_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    decision_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    sender_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
     conversation: Mapped["Conversation"] = relationship("Conversation", back_populates="messages")
@@ -94,6 +100,10 @@ class Case(Base, UUIDMixin, TimestampMixin):
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     assigned_to_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("staff_users.id"), nullable=True)
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    case_type: Mapped[str] = mapped_column(String(20), default="complaint")
+    owner_confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    vehicle_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    supersede_key: Mapped[str | None] = mapped_column(String(255), nullable=True)
 
 
 class LoyaltyAccount(Base, UUIDMixin, TimestampMixin):
@@ -135,6 +145,8 @@ class Proposal(Base, UUIDMixin):
     score: Mapped[float | None] = mapped_column(Float, nullable=True)
     status: Mapped[str] = mapped_column(String(20), default="pending")
     rejection_reason: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    supersede_key: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    rule_ids_json: Mapped[list] = mapped_column(JSON, default=list)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
@@ -162,6 +174,9 @@ class MessageOutbox(Base, UUIDMixin):
     status: Mapped[str] = mapped_column(String(20), default="queued")
     idempotency_key: Mapped[str] = mapped_column(String(255), nullable=False, unique=True)
     sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    supersede_key: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    conversation_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 

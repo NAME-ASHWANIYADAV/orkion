@@ -14,6 +14,8 @@ from app.models.vehicle import Vehicle
 from app.models.service import RepairOrder, WorkshopSlot, Appointment
 from app.models.document import Document
 from app.models.ai import OwnerTwin, LoyaltyAccount, Valuation
+from app.services.clock import real_today
+from app.services.policy import open_complaint, open_handoff
 
 
 # ── CRM Tool ──────────────────────────────────────────────────────────────────
@@ -71,6 +73,41 @@ async def crm_get_owner_twin(session: AsyncSession, customer_id: uuid.UUID) -> d
     }
 
 
+# ── Cases Tool ─────────────────────────────────────────────────────────────────
+
+async def crm_get_open_cases(session: AsyncSession, customer_id: uuid.UUID) -> dict[str, Any]:
+    """What is open for this owner, split by type.
+
+    The audit found every open case being treated as a complaint, so asking to
+    speak to a person chased the owner with "sorry your complaint is not
+    resolved" and hid their offers. The two are different things and this tool
+    keeps them apart — `app.services.policy` holds the single definition of each.
+    """
+    complaint = await open_complaint(session, customer_id)
+    handoff = await open_handoff(session, customer_id)
+
+    def _brief(case) -> dict[str, Any] | None:
+        if case is None:
+            return None
+        return {
+            "id": str(case.id),
+            "case_type": case.case_type,
+            "title": case.title,
+            "status": case.status,
+            "priority": case.priority,
+            "owner_confirmed_at": case.owner_confirmed_at.isoformat()
+            if case.owner_confirmed_at
+            else None,
+        }
+
+    return {
+        "complaint": _brief(complaint),
+        "handoff": _brief(handoff),
+        "has_open_complaint": complaint is not None,
+        "has_open_handoff": handoff is not None,
+    }
+
+
 # ── Service History Tool ───────────────────────────────────────────────────────
 
 async def service_get_history(session: AsyncSession, vehicle_id: uuid.UUID) -> list[dict[str, Any]]:
@@ -120,9 +157,11 @@ async def scheduler_get_available_slots(
     store_id: uuid.UUID,
     from_date: date | None = None,
     days_ahead: int = 14,
+    *,
+    today: date | None = None,
 ) -> list[dict[str, Any]]:
     if from_date is None:
-        from_date = date.today()
+        from_date = today or real_today()
     to_date = from_date + timedelta(days=days_ahead)
 
     result = await session.execute(
@@ -150,7 +189,11 @@ async def scheduler_get_available_slots(
 
 # ── Documents Tool ─────────────────────────────────────────────────────────────
 
-async def docs_get_for_vehicle(session: AsyncSession, vehicle_id: uuid.UUID) -> list[dict[str, Any]]:
+async def docs_get_for_vehicle(
+    session: AsyncSession, vehicle_id: uuid.UUID, *, today: date | None = None
+) -> list[dict[str, Any]]:
+    """Pass `today` from `app.services.clock` — the demo clock moves renewal dates."""
+    today = today or real_today()
     result = await session.execute(
         select(Document).where(Document.vehicle_id == vehicle_id)
     )
@@ -161,8 +204,8 @@ async def docs_get_for_vehicle(session: AsyncSession, vehicle_id: uuid.UUID) -> 
             "doc_type": d.doc_type.value if hasattr(d.doc_type, "value") else d.doc_type,
             "file_name": d.original_filename,
             "expiry_date": str(d.expires_at) if d.expires_at else None,
-            "is_expired": (d.expires_at < date.today()) if d.expires_at else False,
-            "days_to_expiry": (d.expires_at - date.today()).days if d.expires_at else None,
+            "is_expired": (d.expires_at < today) if d.expires_at else False,
+            "days_to_expiry": (d.expires_at - today).days if d.expires_at else None,
         }
         for d in docs
     ]
@@ -228,13 +271,16 @@ def _next_tier_threshold(tier: str) -> int:
 
 # ── Valuation Tool (mock) ──────────────────────────────────────────────────────
 
-def valuation_estimate_mock(vehicle: dict[str, Any], odometer_km: int | None) -> dict[str, Any]:
+def valuation_estimate_mock(
+    vehicle: dict[str, Any], odometer_km: int | None, *, today: date | None = None
+) -> dict[str, Any]:
     """Mock valuation based on vehicle age + mileage."""
     base_price = 1_200_000  # INR base
+    today = today or real_today()
     if vehicle.get("delivery_date"):
         try:
             delivery = date.fromisoformat(vehicle["delivery_date"])
-            age_months = (date.today() - delivery).days / 30
+            age_months = (today - delivery).days / 30
             depreciation = age_months * 0.008  # ~0.8% per month
             base_price = base_price * max(0.3, 1 - depreciation)
         except Exception:

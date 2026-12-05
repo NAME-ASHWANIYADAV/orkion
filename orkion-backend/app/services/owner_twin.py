@@ -1,8 +1,17 @@
-"""Owner Twin service — compute and persist the digital profile for a customer+vehicle."""
+"""Owner Twin service — compute and persist the digital profile for a customer+vehicle.
+
+The twin keeps a copy of the figures the screens show, so the console and the
+nightly jobs can read them without recomputing. The audit found that copy had
+drifted: Owner 360 showed a next-service date no other screen agreed with. So
+every service figure written here now comes from `service_due()` — the same
+call Home, the timeline and chat make — and the lifecycle stage comes from
+`compute_stage()`. The twin is a cache of the shared answer, never a second
+opinion.
+"""
 from __future__ import annotations
 
 import uuid
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timezone
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -12,6 +21,8 @@ from app.models.ai import OwnerTwin
 from app.models.owner import Customer
 from app.models.vehicle import Vehicle
 from app.models.service import RepairOrder
+from app.services.clock import today as clock_today
+from app.services.service_due import odometer_estimate, service_due
 
 
 async def get_or_create_twin(session: AsyncSession, customer_id: uuid.UUID) -> OwnerTwin:
@@ -63,6 +74,7 @@ async def refresh_twin(session: AsyncSession, customer_id: uuid.UUID) -> OwnerTw
 
     vehicle = vehicles[0]
     twin.vehicle_id = vehicle.id
+    today = await clock_today(session, customer_obj.tenant_id)
 
     # Driving profile
     daily_km = vehicle.estimated_daily_km or 20.0
@@ -80,11 +92,11 @@ async def refresh_twin(session: AsyncSession, customer_id: uuid.UUID) -> OwnerTw
         twin.city_ratio = 0.9
         twin.traffic_intensity = "high"
 
-    # Estimated odometer
-    if vehicle.delivery_date:
-        days_since_delivery = (date.today() - vehicle.delivery_date).days
-        twin.estimated_odometer_km = int(daily_km * max(days_since_delivery, 0))
-        twin.odometer_updated_at = datetime.now(timezone.utc)
+    # Estimated odometer — the same estimate every screen reads.
+    twin.estimated_odometer_km = await odometer_estimate(
+        session, vehicle=vehicle, twin=twin, today=today
+    )
+    twin.odometer_updated_at = datetime.now(timezone.utc)
 
     # Service history
     ros = await session.execute(
@@ -98,40 +110,42 @@ async def refresh_twin(session: AsyncSession, customer_id: uuid.UUID) -> OwnerTw
     if closed_ros:
         twin.last_service_date = closed_ros[0].close_date
 
-    # Next service: 1 year / 10,000 km from last service (whichever first)
-    base_date = twin.last_service_date or vehicle.delivery_date
-    if base_date:
-        next_by_time = base_date + timedelta(days=365)
-        twin.next_service_due_date = next_by_time
+    # Next service — read straight off the shared answer, never recomputed here.
+    # `next_service_due_date` holds the START of the estimated range: the
+    # earliest day the service is due, which is the day a reminder works to.
+    # The console shows the full range by calling service_due() itself.
+    due = await service_due(session, vehicle=vehicle, twin=twin, today=today)
+    twin.next_service_due_date = date.fromisoformat(due["due_from"])
+    twin.next_service_due_km = due["due_km"]
+    twin.service_trigger = "overdue" if due["overdue"] else due["limit"]
 
-    if twin.estimated_odometer_km:
-        # Round up to next 10k
-        next_km_milestone = ((twin.estimated_odometer_km // 10000) + 1) * 10000
-        twin.next_service_due_km = next_km_milestone
+    # Warranty — from compute_warranty, so the stored stage accounts for the
+    # distance limit as well as the expiry date, exactly as the screen does.
+    # The twin keeps its own older vocabulary; the mapping is one to one.
+    from app.services.journey import compute_stage, compute_warranty
 
-    # Determine service trigger
-    today = date.today()
-    if twin.next_service_due_date and twin.next_service_due_date <= today:
-        twin.service_trigger = "overdue"
-    elif twin.next_service_due_date and (twin.next_service_due_date - today).days <= 30:
-        twin.service_trigger = "time"
-    elif twin.next_service_due_km and twin.estimated_odometer_km:
-        km_to_next = twin.next_service_due_km - twin.estimated_odometer_km
-        if km_to_next <= 1000:
-            twin.service_trigger = "distance"
+    warranty = compute_warranty(
+        vehicle, odometer_km=twin.estimated_odometer_km or 0, today=today
+    )
+    twin.warranty_days_remaining = warranty["effective_days_remaining"]
+    twin.warranty_stage = {
+        "in_warranty": "active",
+        "ending": "expiring_soon",
+        "expired": "expired",
+        "unknown": "unknown",
+    }[warranty["stage"]]
 
-    # Warranty
-    if vehicle.warranty_expiry_date:
-        days_rem = (vehicle.warranty_expiry_date - today).days
-        twin.warranty_days_remaining = days_rem
-        if days_rem < 0:
-            twin.warranty_stage = "expired"
-        elif days_rem <= 60:
-            twin.warranty_stage = "expiring_soon"
-        else:
-            twin.warranty_stage = "active"
-    else:
-        twin.warranty_stage = "unknown"
+    # Lifecycle stage — compute_stage writes it onto the twin itself, so the
+    # stored stage and the home layout are the same decision.
+    await compute_stage(
+        session,
+        vehicle=vehicle,
+        twin=twin,
+        warranty=warranty,
+        repair_orders=list(all_ros),
+        today=today,
+        due=due,
+    )
 
     # Churn risk (simple heuristic)
     risk = 0.0

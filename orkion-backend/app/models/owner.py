@@ -2,7 +2,7 @@ import uuid
 from enum import Enum as PyEnum
 from typing import TYPE_CHECKING
 
-from sqlalchemy import Boolean, Enum, ForeignKey, String, Text
+from sqlalchemy import Boolean, Enum, Float, ForeignKey, Integer, JSON, String, Text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -54,6 +54,17 @@ class Customer(Base, UUIDMixin, TimestampMixin):
     marketing_consent: Mapped[bool] = mapped_column(Boolean, default=False)
     service_consent: Mapped[bool] = mapped_column(Boolean, default=True)
     driving_insights_consent: Mapped[bool] = mapped_column(Boolean, default=False)
+    address: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    city: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    latitude: Mapped[float | None] = mapped_column(Float, nullable=True)
+    longitude: Mapped[float | None] = mapped_column(Float, nullable=True)
+    quiet_hours_start: Mapped[int] = mapped_column(Integer, default=21)
+    quiet_hours_end: Mapped[int] = mapped_column(Integer, default=8)
+    topics_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    consent_whatsapp: Mapped[bool] = mapped_column(Boolean, default=True)
+    consent_email: Mapped[bool] = mapped_column(Boolean, default=True)
+    consent_sms: Mapped[bool] = mapped_column(Boolean, default=True)
+    consent_push: Mapped[bool] = mapped_column(Boolean, default=True)
 
     owner_account: Mapped["OwnerAccount"] = relationship("OwnerAccount", back_populates="customers")
     vehicles: Mapped[list["Vehicle"]] = relationship("Vehicle", back_populates="customer")

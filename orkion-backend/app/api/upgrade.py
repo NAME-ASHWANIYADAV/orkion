@@ -1,0 +1,339 @@
+"""Bring an already-seeded database up to the new feature set.
+
+The live demo database was seeded before the audit's features existed, and the
+original bootstrap seed disables itself once any staff user is present. This
+router fills the new tables in place: offer rules, the rewards catalogue, part
+readings taken from the repair-order history, loyalty points backfilled from
+closed visits, a sample recall, owner addresses, consent rows and the holdout
+assignment.
+
+Every step is idempotent and each one is reported separately, so a partially
+applied upgrade can simply be run again.
+"""
+from __future__ import annotations
+
+import hashlib
+import random
+import uuid
+from datetime import timedelta
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.deps import get_current_staff, get_session
+from app.models.ai import OwnerTwin
+from app.models.engine import Consent, PartReading, Recall
+from app.models.owner import Customer, OwnerAccount
+from app.models.service import RepairOrder
+from app.models.staff import StaffRole, StaffUser
+from app.models.vehicle import Vehicle, VehicleModel
+from app.services.clock import today as clock_today
+
+router = APIRouter(prefix="/api/v1/admin", tags=["admin"])
+
+# Cities the seeded owners live in, so the season and nearest-store rules have
+# something real to work with.
+CITIES = ["Delhi", "Mumbai", "Bengaluru", "Pune", "Hyderabad", "Chennai", "Jaipur", "Kolkata"]
+
+ADDRESSES = [
+    "B-42, Greater Kailash II",
+    "14 Hill Road, Bandra West",
+    "302, 12th Main, Indiranagar",
+    "7 Boat Club Road, Pune",
+    "Plot 88, Jubilee Hills",
+    "22 Besant Avenue, Adyar",
+    "C-5 Civil Lines, Jaipur",
+    "19 Southern Avenue, Kolkata",
+]
+
+# Rough city centres, enough for the nearest-store and drive-time maths.
+CITY_LATLON = {
+    "Delhi": (28.6139, 77.2090),
+    "Mumbai": (19.0760, 72.8777),
+    "Bengaluru": (12.9716, 77.5946),
+    "Pune": (18.5204, 73.8567),
+    "Hyderabad": (17.3850, 78.4867),
+    "Chennai": (13.0827, 80.2707),
+    "Jaipur": (26.9124, 75.7873),
+    "Kolkata": (22.5726, 88.3639),
+}
+
+# What a workshop writes down at a visit, with a believable starting value.
+READING_PARTS = {
+    "tyre_front": (7.8, 1.1, "mm"),
+    "tyre_rear": (7.5, 0.9, "mm"),
+    "brake_pads": (10.5, 1.6, "mm"),
+    "battery": (12.6, 0.2, "v"),
+}
+
+
+def _seeded(*parts: str) -> random.Random:
+    """Deterministic: the same database always upgrades to the same numbers."""
+    digest = hashlib.sha256("|".join(parts).encode()).hexdigest()
+    return random.Random(int(digest[:16], 16))
+
+
+async def _require_admin(staff: StaffUser) -> None:
+    if staff.role not in (StaffRole.dealer_admin, StaffRole.service_manager):
+        raise HTTPException(status_code=403, detail="Dealer admin or service manager only")
+
+
+@router.post("/upgrade-demo-data")
+async def upgrade_demo_data(
+    staff: Annotated[StaffUser, Depends(get_current_staff)],
+    db: Annotated[AsyncSession, Depends(get_session)],
+) -> dict:
+    await _require_admin(staff)
+    tenant_id = staff.tenant_id
+    today = await clock_today(db, tenant_id)
+    report: dict[str, object] = {}
+
+    # ---------------------------------------------------- offer rules, rewards
+    try:
+        from app.services.offers import seed_rules
+
+        await seed_rules(db, tenant_id)
+        report["offer_rules"] = "seeded"
+    except ImportError:
+        report["offer_rules"] = "module not deployed yet"
+    except Exception as exc:  # pragma: no cover - surfaced to the caller
+        report["offer_rules"] = f"failed: {exc}"
+
+    try:
+        from app.services.loyalty_engine import seed_rewards
+
+        await seed_rewards(db, tenant_id)
+        report["rewards"] = "seeded"
+    except ImportError:
+        report["rewards"] = "module not deployed yet"
+    except Exception as exc:
+        report["rewards"] = f"failed: {exc}"
+
+    # -------------------------------------------- addresses, cities, consents
+    customers = list(
+        (await db.execute(select(Customer).where(Customer.tenant_id == tenant_id))).scalars()
+    )
+    placed = 0
+    consented = 0
+    for i, customer in enumerate(customers):
+        if not customer.city:
+            city = CITIES[i % len(CITIES)]
+            lat, lon = CITY_LATLON[city]
+            jitter = _seeded("addr", str(customer.id))
+            customer.city = city
+            customer.address = ADDRESSES[i % len(ADDRESSES)]
+            customer.latitude = lat + jitter.uniform(-0.06, 0.06)
+            customer.longitude = lon + jitter.uniform(-0.06, 0.06)
+            placed += 1
+
+        existing = (
+            await db.execute(
+                select(func.count(Consent.id)).where(Consent.customer_id == customer.id)
+            )
+        ).scalar() or 0
+        if existing == 0:
+            for purpose, granted in (
+                ("marketing", bool(customer.marketing_consent)),
+                ("service", bool(customer.service_consent)),
+                ("usage", bool(customer.driving_insights_consent)),
+            ):
+                db.add(
+                    Consent(
+                        tenant_id=tenant_id,
+                        customer_id=customer.id,
+                        purpose=purpose,
+                        channel=None,
+                        granted=granted,
+                        source="seed",
+                        notice_version="1.0",
+                    )
+                )
+            consented += 1
+    report["addresses_set"] = placed
+    report["consent_ledgers_opened"] = consented
+
+    # --------------------------------------- part readings from visit history
+    vehicles = list(
+        (await db.execute(select(Vehicle).where(Vehicle.tenant_id == tenant_id))).scalars()
+    )
+    readings_added = 0
+    for vehicle in vehicles:
+        already = (
+            await db.execute(
+                select(func.count(PartReading.id)).where(PartReading.vehicle_id == vehicle.id)
+            )
+        ).scalar() or 0
+        if already:
+            continue
+
+        orders = list(
+            (
+                await db.execute(
+                    select(RepairOrder)
+                    .where(RepairOrder.vehicle_id == vehicle.id)
+                    .order_by(RepairOrder.open_date.asc().nullslast())
+                )
+            ).scalars()
+        )
+        if not orders:
+            continue
+
+        for part, (start, wear_per_visit, unit) in READING_PARTS.items():
+            rng = _seeded("reading", str(vehicle.id), part)
+            value = start
+            for visit_no, order in enumerate(orders):
+                measured_on = order.close_date or order.open_date
+                if measured_on is None:
+                    continue
+                value = max(1.0, value - wear_per_visit * rng.uniform(0.75, 1.25))
+                db.add(
+                    PartReading(
+                        vehicle_id=vehicle.id,
+                        repair_order_id=order.id,
+                        part_key=part,
+                        value=round(value, 2),
+                        unit=unit,
+                        odometer_km=order.odometer_in,
+                        measured_on=measured_on,
+                    )
+                )
+                readings_added += 1
+    report["part_readings_added"] = readings_added
+
+    # ------------------------------------------- loyalty backfilled from visits
+    try:
+        from app.services.loyalty_engine import backfill_from_history, recompute_tier
+
+        awarded = 0
+        for customer in customers:
+            awarded += await backfill_from_history(db, customer_id=customer.id) or 0
+            await recompute_tier(db, customer.id)
+        report["loyalty_points_awarded"] = awarded
+    except ImportError:
+        report["loyalty"] = "module not deployed yet"
+    except Exception as exc:
+        report["loyalty"] = f"failed: {exc}"
+
+    # ----------------------------------------------------------- sample recall
+    try:
+        from app.services.recalls import issue_recall
+
+        existing_recalls = (
+            await db.execute(select(func.count(Recall.id)).where(Recall.tenant_id == tenant_id))
+        ).scalar() or 0
+        if existing_recalls == 0:
+            # Match the most common seeded model so the banner has somewhere to land.
+            top = (
+                await db.execute(
+                    select(VehicleModel.make, VehicleModel.model, func.min(VehicleModel.year))
+                    .join(Vehicle, Vehicle.vehicle_model_id == VehicleModel.id)
+                    .where(Vehicle.tenant_id == tenant_id)
+                    .group_by(VehicleModel.make, VehicleModel.model)
+                    .order_by(func.count(Vehicle.id).desc())
+                    .limit(1)
+                )
+            ).first()
+            if top:
+                make, model, year = top
+                result = await issue_recall(
+                    db,
+                    tenant_id=tenant_id,
+                    code="RC-2026-014",
+                    title="Fuel pump impeller inspection",
+                    description=(
+                        "A batch of fuel pump impellers may swell and stall the engine. "
+                        "The dealer will inspect and replace the pump at no cost."
+                    ),
+                    severity="high",
+                    make=make,
+                    model=model,
+                    year_from=year - 1,
+                    year_to=year + 2,
+                    remedy="Inspect and replace the fuel pump assembly.",
+                    labour_hours=1.5,
+                    today=today,
+                )
+                report["recall"] = result
+            else:
+                report["recall"] = "no vehicles to match"
+        else:
+            report["recall"] = "already present"
+    except ImportError:
+        report["recall"] = "module not deployed yet"
+    except Exception as exc:
+        report["recall"] = f"failed: {exc}"
+
+    # -------------------------------------------------------------- holdout arm
+    try:
+        from app.services.kpi import assign_holdout
+
+        report["holdout_assigned"] = await assign_holdout(db, tenant_id=tenant_id)
+    except ImportError:
+        report["holdout"] = "module not deployed yet"
+    except Exception as exc:
+        report["holdout"] = f"failed: {exc}"
+
+    # ------------------------------------------------------- twins up to date
+    try:
+        from app.services.owner_twin import rebuild_twin
+
+        rebuilt = 0
+        for customer in customers:
+            try:
+                await rebuild_twin(db, customer_id=customer.id)
+                rebuilt += 1
+            except Exception:
+                continue
+        report["twins_rebuilt"] = rebuilt
+    except ImportError:
+        report["twins"] = "rebuild helper not available"
+    except Exception as exc:
+        report["twins"] = f"failed: {exc}"
+
+    await db.commit()
+    report["status"] = "ok"
+    report["effective_date"] = today.isoformat()
+    return report
+
+
+@router.get("/upgrade-status")
+async def upgrade_status(
+    staff: Annotated[StaffUser, Depends(get_current_staff)],
+    db: Annotated[AsyncSession, Depends(get_session)],
+) -> dict:
+    """What the new tables hold right now — a quick check before a demo."""
+    await _require_admin(staff)
+    tenant_id = staff.tenant_id
+
+    async def count(model, *where):
+        stmt = select(func.count(model.id))
+        for clause in where:
+            stmt = stmt.where(clause)
+        return int((await db.execute(stmt)).scalar() or 0)
+
+    from app.models.engine import (
+        KpiSnapshot,
+        Offer,
+        OfferRule,
+        Reward,
+        StaffTask,
+        Trip,
+        VehicleRecall,
+    )
+
+    return {
+        "effective_date": (await clock_today(db, tenant_id)).isoformat(),
+        "offer_rules": await count(OfferRule, OfferRule.tenant_id == tenant_id),
+        "offers": await count(Offer, Offer.tenant_id == tenant_id),
+        "rewards": await count(Reward, Reward.tenant_id == tenant_id),
+        "recalls": await count(Recall, Recall.tenant_id == tenant_id),
+        "vehicle_recalls": await count(VehicleRecall),
+        "part_readings": await count(PartReading),
+        "trips": await count(Trip, Trip.tenant_id == tenant_id),
+        "consents": await count(Consent, Consent.tenant_id == tenant_id),
+        "staff_tasks": await count(StaffTask, StaffTask.tenant_id == tenant_id),
+        "kpi_snapshots": await count(KpiSnapshot, KpiSnapshot.tenant_id == tenant_id),
+        "holdout_owners": await count(OwnerTwin, OwnerTwin.holdout_group.is_(True)),
+    }

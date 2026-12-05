@@ -3,7 +3,7 @@ from datetime import date, datetime
 from enum import Enum as PyEnum
 from typing import TYPE_CHECKING
 
-from sqlalchemy import Date, DateTime, Enum, ForeignKey, JSON, String, Text
+from sqlalchemy import Boolean, Date, DateTime, Enum, Float, ForeignKey, JSON, String, Text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -40,6 +40,10 @@ class Document(Base, UUIDMixin, TimestampMixin):
     original_filename: Mapped[str | None] = mapped_column(String(255), nullable=True)
     expires_at: Mapped[date | None] = mapped_column(Date, nullable=True)
     ocr_data_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    issuer: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    doc_number: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    ocr_confidence: Mapped[float | None] = mapped_column(Float, nullable=True)
+    verified: Mapped[bool] = mapped_column(Boolean, default=False)
 
     customer: Mapped["Customer"] = relationship("Customer")
     vehicle: Mapped["Vehicle | None"] = relationship("Vehicle", back_populates="documents")

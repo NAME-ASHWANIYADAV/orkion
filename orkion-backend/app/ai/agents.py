@@ -1,10 +1,27 @@
-"""6 Specialist AI Agents — each evaluates context and proposes an action."""
+"""6 Specialist AI Agents — each evaluates context and proposes an action.
+
+Two house rules the audit insisted on:
+
+* No agent reads the calendar. Business dates come from `app.services.clock`,
+  because the demo runs on a movable clock and a reminder that disagrees with
+  the screen it links to is worse than no reminder. Every `evaluate()` takes
+  `today`; the real date is only the default for callers not yet passing one.
+* A hand-off is not a complaint. `SupportAgent` chases an open complaint and
+  says nothing about a thread an advisor is already holding.
+"""
 from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from typing import Any
+
+from app.services.clock import real_today
+
+
+def _today(today: date | None) -> date:
+    """The business date. Pass one from `app.services.clock.today()`."""
+    return today or real_today()
 
 
 @dataclass
@@ -36,7 +53,10 @@ class ServiceAgent:
         twin: dict,
         vehicle: dict,
         slots: list[dict],
+        *,
+        today: date | None = None,
     ) -> AgentProposal | None:
+        today = _today(today)
         trigger = twin.get("service_trigger")
         if not trigger:
             return None
@@ -52,7 +72,7 @@ class ServiceAgent:
             score = 0.95
             detail = "Your vehicle is overdue for service."
         elif trigger == "time":
-            days = (date.fromisoformat(due_date) - date.today()).days if due_date else 30
+            days = (date.fromisoformat(due_date) - today).days if due_date else 30
             score = 0.80
             detail = f"Your service is due in {days} days."
         elif trigger == "distance":
@@ -90,6 +110,8 @@ class SalesAgent:
         twin: dict,
         vehicle: dict,
         valuation: dict,
+        *,
+        today: date | None = None,
     ) -> AgentProposal | None:
         if not customer.get("marketing_consent"):
             return None
@@ -97,7 +119,7 @@ class SalesAgent:
         delivery = vehicle.get("delivery_date")
         if not delivery:
             return None
-        months_owned = (date.today() - date.fromisoformat(delivery)).days / 30
+        months_owned = (_today(today) - date.fromisoformat(delivery)).days / 30
         if months_owned < 24:
             return None
 
@@ -170,8 +192,22 @@ class SupportAgent:
         self,
         customer: dict,
         twin: dict,
+        open_cases: dict | None = None,
     ) -> AgentProposal | None:
-        if not twin.get("has_open_complaint"):
+        """Chase an open complaint — and only a complaint.
+
+        `open_cases` comes from `mcp_tools.crm_get_open_cases`. A thread an
+        advisor is holding is not a complaint and gets nothing from here: the
+        owner is already talking to a person, and "your complaint is not
+        resolved yet" on top of that is the noise the audit picked up.
+        """
+        if open_cases is not None:
+            if open_cases.get("complaint") is None:
+                return None
+        elif not twin.get("has_open_complaint"):
+            return None
+
+        if open_cases is not None and open_cases.get("handoff") is not None:
             return None
 
         channel = customer.get("preferred_channel", "email")
@@ -190,6 +226,8 @@ class SupportAgent:
             proposed_message=message,
             proposed_channel=channel,
             score=0.90,
+            metadata={"case_id": (open_cases or {}).get("complaint", {}).get("id")
+                      if (open_cases or {}).get("complaint") else None},
         )
 
 
@@ -202,6 +240,8 @@ class DocumentsAgent:
         self,
         customer: dict,
         documents: list[dict],
+        *,
+        today: date | None = None,
     ) -> AgentProposal | None:
         if not customer.get("service_consent"):
             return None
@@ -254,6 +294,8 @@ class CareAgent:
         customer: dict,
         twin: dict,
         service_history: list[dict],
+        *,
+        today: date | None = None,
     ) -> AgentProposal | None:
         if not service_history:
             return None
@@ -271,7 +313,7 @@ class CareAgent:
         except Exception:
             return None
 
-        days_since = (date.today() - closed).days
+        days_since = (_today(today) - closed).days
         if days_since < 2 or days_since > 7:
             return None
 

@@ -3,7 +3,7 @@ from datetime import date, datetime, time
 from enum import Enum as PyEnum
 from typing import TYPE_CHECKING
 
-from sqlalchemy import Boolean, Date, DateTime, Enum, Float, ForeignKey, Integer, Numeric, String, Text, Time
+from sqlalchemy import Boolean, Date, DateTime, Enum, Float, ForeignKey, Integer, JSON, Numeric, String, Text, Time
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -101,6 +101,13 @@ class Appointment(Base, UUIDMixin, TimestampMixin):
     confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     service_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    service_type: Mapped[str] = mapped_column(String(30), default="routine")
+    benefits_json: Mapped[list] = mapped_column(JSON, default=list)
+    fitting_lines_json: Mapped[list] = mapped_column(JSON, default=list)
+    leave_by_time: Mapped[time | None] = mapped_column(Time, nullable=True)
+    drive_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    pickup_drop: Mapped[bool] = mapped_column(Boolean, default=False)
+    supersede_key: Mapped[str | None] = mapped_column(String(255), nullable=True)
 
     vehicle: Mapped["Vehicle"] = relationship("Vehicle", back_populates="appointments")
     slot: Mapped["WorkshopSlot"] = relationship("WorkshopSlot", back_populates="appointments")

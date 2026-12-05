@@ -13,3 +13,8 @@ from app.models.ai import (  # noqa
     LoyaltyAccount, LoyaltyLedger,
     Proposal, Decision, MessageOutbox, Valuation,
 )
+from app.models.engine import (  # noqa
+    Recall, VehicleRecall, Trip, PartReading, Consent, KpiSnapshot,
+    Reward, Redemption, StaffTask, OfferRule, Offer, CaseEvent,
+    TenantSetting, WeatherOutlook, PushToken,
+)

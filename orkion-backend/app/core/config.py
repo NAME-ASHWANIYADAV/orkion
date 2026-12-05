@@ -13,6 +13,7 @@ class Settings(BaseSettings):
     UPLOAD_DIR: str = "/app/uploads"
     SEED_ENABLED: bool = True
     ENVIRONMENT: str = "development"
+    BOOTSTRAP_TOKEN: str = ""
 
     @property
     def is_dev(self) -> bool:

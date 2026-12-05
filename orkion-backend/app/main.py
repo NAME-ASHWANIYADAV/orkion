@@ -7,7 +7,28 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
-from app.api import auth, vehicles, owners, staff, admin, ai as ai_routes, insights, documents, loyalty, service as service_routes, cases, preferences, analytics, journey
+from app.api import (
+    auth,
+    vehicles,
+    owners,
+    staff,
+    admin,
+    ai as ai_routes,
+    insights,
+    documents,
+    loyalty,
+    service as service_routes,
+    cases,
+    preferences,
+    analytics,
+    journey,
+    care,
+    offers,
+    privacy,
+    trips,
+    demo,
+    upgrade,
+)
 from app.core.config import settings
 from app.db.session import engine
 from app.db.base import Base
@@ -67,6 +88,12 @@ app.include_router(cases.router)
 app.include_router(preferences.router)
 app.include_router(analytics.router)
 app.include_router(journey.router)
+app.include_router(care.router)
+app.include_router(offers.router)
+app.include_router(privacy.router)
+app.include_router(trips.router)
+app.include_router(demo.router)
+app.include_router(upgrade.router)
 
 
 @app.get("/api/v1/health", tags=["health"])
