@@ -33,7 +33,15 @@ export interface StaffIdentity {
   store_name?: string | null;
   tenant_id: string;
   tenant_name?: string | null;
+  store_city?: string | null;
+  dealer_group?: string | null;
+  /** Where this role starts: advisor_queue, trade_in_leads, call_queue, … */
   landing?: string;
+  /** The tabs this role may see, in the order the console shows them. */
+  tabs?: string[];
+  task_types?: string[];
+  capabilities?: string[];
+  scope?: string;
 }
 
 export const auth = {
@@ -858,6 +866,8 @@ export interface ChatReply {
   why: string[];
   handed_off: boolean;
   handoff: HandoffInfo | null;
+  /** Book, Another time, Not now, Talk to a person — chosen by the server. */
+  quick_replies: string[];
   created_at: string;
 }
 
@@ -1216,6 +1226,19 @@ export interface StaffTask {
   due_at: string | null;
   snooze_until: string | null;
   created_at: string;
+}
+
+export interface RolePermissions {
+  landing: string;
+  scope: string;
+  tabs: string[];
+  task_types: string[];
+  capabilities: string[];
+}
+
+export interface PermissionMatrix {
+  role: string;
+  matrix: Record<string, RolePermissions>;
 }
 
 export interface StaffCounts {

@@ -4,6 +4,7 @@ import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
 import { Ionicons } from "@expo/vector-icons";
 import { ActivityIndicator, View } from "react-native";
+import { staff } from "@/api";
 import { getOwnerToken, getStaffToken } from "@/api/client";
 import { colors } from "@/theme";
 
@@ -78,9 +79,121 @@ function OwnerTabs() {
   );
 }
 
+/** Every tab the API can name, and the screen behind it.
+ *
+ * The console used to show the same three tabs to everyone, so a salesperson
+ * landed on a cases board they may not touch and nobody ever saw a call queue.
+ * `GET /api/v1/staff/me` returns this role's `tabs` and where it `landing`s,
+ * and this map turns those names into screens. A role that gains a tab on the
+ * server gains it here with no app change.
+ */
+const STAFF_TABS: Record<
+  string,
+  { title: string; component: React.ComponentType<any>; icon: string; iconOff: string }
+> = {
+  advisor_queue: {
+    title: "My queue",
+    component: StaffTasksScreen,
+    icon: "list",
+    iconOff: "list-outline",
+  },
+  call_queue: {
+    title: "Calls",
+    component: StaffTasksScreen,
+    icon: "call",
+    iconOff: "call-outline",
+  },
+  cases_board: {
+    title: "Cases",
+    component: StaffCasesScreen,
+    icon: "alert-circle",
+    iconOff: "alert-circle-outline",
+  },
+  trade_in_leads: {
+    title: "Leads",
+    component: TradeInLeadsScreen,
+    icon: "car-sport",
+    iconOff: "car-sport-outline",
+  },
+  customers: {
+    title: "Owners",
+    component: StaffDashboardScreen,
+    icon: "people",
+    iconOff: "people-outline",
+  },
+  store_dashboard: {
+    title: "Store",
+    component: StaffInsightsScreen,
+    icon: "stats-chart",
+    iconOff: "stats-chart-outline",
+  },
+  group_dashboard: {
+    title: "Group",
+    component: StaffInsightsScreen,
+    icon: "stats-chart",
+    iconOff: "stats-chart-outline",
+  },
+  settings: {
+    title: "Demo",
+    component: DemoPanelScreen,
+    icon: "flask",
+    iconOff: "flask-outline",
+  },
+};
+
+// Owner 360 is a page you open from a row, not a tab of its own.
+const NOT_A_TAB = new Set(["owner360"]);
+
+// What a role sees if the profile call fails — the advisor's own set, which is
+// the narrowest one that still shows something useful.
+const FALLBACK_TABS = ["customers", "advisor_queue", "cases_board"];
+
 function StaffTabs() {
+  const [tabs, setTabs] = useState<string[] | null>(null);
+  const [landing, setLanding] = useState<string | undefined>(undefined);
+
+  useEffect(() => {
+    let alive = true;
+    staff
+      .me()
+      .then((me) => {
+        if (!alive) return;
+        const names = (me.tabs ?? FALLBACK_TABS).filter(
+          (name) => !NOT_A_TAB.has(name) && STAFF_TABS[name]
+        );
+        setTabs(names.length ? names : FALLBACK_TABS);
+        setLanding(me.landing);
+      })
+      .catch(() => {
+        if (alive) setTabs(FALLBACK_TABS);
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  if (!tabs) {
+    return (
+      <View
+        style={{
+          flex: 1,
+          backgroundColor: colors.midnight,
+          justifyContent: "center",
+          alignItems: "center",
+        }}
+      >
+        <ActivityIndicator color={colors.teal} size="large" />
+      </View>
+    );
+  }
+
+  // Two roles can map different tab names onto one screen, so the landing tab
+  // has to be one this role actually has.
+  const initial = landing && tabs.includes(landing) ? landing : tabs[0];
+
   return (
     <Tab.Navigator
+      initialRouteName={initial}
       screenOptions={{
         headerShown: false,
         tabBarStyle: { backgroundColor: colors.navBg, borderTopColor: "rgba(255,255,255,0.05)" },
@@ -89,36 +202,26 @@ function StaffTabs() {
         tabBarLabelStyle: { fontSize: 10 },
       }}
     >
-      <Tab.Screen
-        name="StaffDashboard"
-        component={StaffDashboardScreen}
-        options={{
-          title: "Owners",
-          tabBarIcon: ({ focused, color, size }) => (
-            <Ionicons name={focused ? "people" : "people-outline"} size={size} color={color} />
-          ),
-        }}
-      />
-      <Tab.Screen
-        name="StaffCases"
-        component={StaffCasesScreen}
-        options={{
-          title: "Cases",
-          tabBarIcon: ({ focused, color, size }) => (
-            <Ionicons name={focused ? "alert-circle" : "alert-circle-outline"} size={size} color={color} />
-          ),
-        }}
-      />
-      <Tab.Screen
-        name="StaffInsights"
-        component={StaffInsightsScreen}
-        options={{
-          title: "Numbers",
-          tabBarIcon: ({ focused, color, size }) => (
-            <Ionicons name={focused ? "stats-chart" : "stats-chart-outline"} size={size} color={color} />
-          ),
-        }}
-      />
+      {tabs.map((name) => {
+        const tab = STAFF_TABS[name];
+        return (
+          <Tab.Screen
+            key={name}
+            name={name}
+            component={tab.component}
+            options={{
+              title: tab.title,
+              tabBarIcon: ({ focused, color, size }) => (
+                <Ionicons
+                  name={(focused ? tab.icon : tab.iconOff) as any}
+                  size={size}
+                  color={color}
+                />
+              ),
+            }}
+          />
+        );
+      })}
     </Tab.Navigator>
   );
 }

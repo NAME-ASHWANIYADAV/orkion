@@ -428,7 +428,10 @@ async def upgrade_demo_data(
                     DocType.puc,
                     "PUC_Certificate.pdf",
                     "Authorised PUC Centre",
-                    today + timedelta(days=18 + index % 9),
+                    # Inside the 15-day PUC notice window, so the nightly sweep
+                    # has a real paper to find and the renewal proposal it
+                    # writes is the one the spec describes.
+                    today + timedelta(days=4 + index % 9),
                 ),
                 (
                     DocType.warranty_card,
@@ -464,8 +467,31 @@ async def upgrade_demo_data(
                 papers += 1
                 if expires and 0 <= (expires - today).days <= 30:
                     near_expiry += 1
+        # A PUC this upgrade wrote on an earlier run may sit just outside the
+        # window. Pull those in, so the sweep is demonstrable on any database.
+        pulled = 0
+        stale_pucs = list(
+            (
+                await db.execute(
+                    select(Document).where(
+                        Document.tenant_id == tenant_id,
+                        Document.doc_type == DocType.puc,
+                        Document.file_path.like("seed/%"),
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        for position, doc in enumerate(stale_pucs):
+            days = (doc.expires_at - today).days if doc.expires_at else 999
+            if days > 14:
+                doc.expires_at = today + timedelta(days=4 + position % 9)
+                pulled += 1
+                near_expiry += 1
         await db.flush()
         report["glovebox_papers_added"] = papers
+        report["glovebox_puc_pulled_into_window"] = pulled
         report["glovebox_near_expiry"] = near_expiry
     except Exception as exc:
         report["glovebox"] = f"failed: {exc}"

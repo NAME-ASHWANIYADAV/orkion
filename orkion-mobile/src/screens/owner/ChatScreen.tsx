@@ -94,6 +94,7 @@ interface SendResponse {
   citations?: Citation[] | null;
   handed_off: boolean;
   handoff: Handoff | null;
+  quick_replies?: string[] | null;
   created_at: string | null;
 }
 
@@ -140,6 +141,12 @@ const QUESTION_CHIPS = [
   "What's left on my warranty?",
   "Any offers for me?",
 ];
+
+interface Chip {
+  label: string;
+  kind: "ask" | "book" | "later" | "person";
+  onPress: () => void;
+}
 
 /** How often to look for an advisor's reply while a person holds the thread. */
 const POLL_MS = 8000;
@@ -199,6 +206,8 @@ export default function ChatScreen() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [askingForPerson, setAskingForPerson] = useState(false);
+  /** What the last reply offered. Empty until the owner has said something. */
+  const [quickReplies, setQuickReplies] = useState<string[]>([]);
   const [why, setWhy] = useState<WhySheet | null>(null);
 
   const listRef = useRef<FlatList<MessageRow>>(null);
@@ -302,6 +311,7 @@ export default function ChatScreen() {
           });
         }
         setRows((previous) => [...previous, ...confirmed]);
+        setQuickReplies(res.quick_replies ?? []);
         setHeld(Boolean(res.held));
         setHeldBy(res.held_by ?? null);
         if (res.handed_off && res.handoff) setHandoff(res.handoff);
@@ -349,6 +359,44 @@ export default function ChatScreen() {
     setInput("");
     send(body);
   }, [input, send]);
+
+  /* ------------------------------------------------------------- the chips */
+
+  /** The row under the thread.
+   *
+   * Before the owner has said anything there is nothing to reply to, so it
+   * holds the three questions people actually open the chat to ask. After a
+   * reply it holds what the server offered — Book, Another time, Not now and
+   * Talk to a person — and every one of them does something: Book opens the
+   * service flow, the two "later" chips tell the server so in the thread, and
+   * Talk to a person hands off. None of them just fill the text box.
+   */
+  const chips = useMemo<Chip[]>(() => {
+    if (!quickReplies.length) {
+      return [
+        ...QUESTION_CHIPS.map((question) => ({
+          label: question,
+          kind: "ask" as const,
+          onPress: () => send(question),
+        })),
+        { label: t("chat.person"), kind: "person" as const, onPress: () => {} },
+      ];
+    }
+    return quickReplies.map((label) => {
+      const key = label.toLowerCase();
+      if (key === "book") {
+        return {
+          label,
+          kind: "book" as const,
+          onPress: () => navigation.navigate("Service" as never),
+        };
+      }
+      if (key === "talk to a person") {
+        return { label, kind: "person" as const, onPress: () => {} };
+      }
+      return { label, kind: "later" as const, onPress: () => send(label) };
+    });
+  }, [quickReplies, send, navigation, t]);
 
   /* ------------------------------------------------------ talk to a person */
 
@@ -642,31 +690,42 @@ export default function ChatScreen() {
         contentContainerStyle={styles.chipRow}
         keyboardShouldPersistTaps="handled"
       >
-        {QUESTION_CHIPS.map((question) => (
-          <TouchableOpacity
-            key={question}
-            onPress={() => send(question)}
-            style={styles.chip}
-            accessibilityRole="button"
-            accessibilityLabel={question}
-          >
-            <Text style={styles.chipText}>{question}</Text>
-          </TouchableOpacity>
-        ))}
-        <TouchableOpacity
-          onPress={askForPerson}
-          disabled={askingForPerson}
-          style={[styles.chip, styles.chipPerson]}
-          accessibilityRole="button"
-          accessibilityLabel={t("chat.person")}
-        >
-          {askingForPerson ? (
-            <ActivityIndicator size="small" color={colors.amber} />
+        {chips.map((chip) =>
+          chip.kind === "person" ? (
+            <TouchableOpacity
+              key={chip.label}
+              onPress={askForPerson}
+              disabled={askingForPerson}
+              style={[styles.chip, styles.chipPerson]}
+              accessibilityRole="button"
+              accessibilityLabel={chip.label}
+            >
+              {askingForPerson ? (
+                <ActivityIndicator size="small" color={colors.amber} />
+              ) : (
+                <Ionicons name="person-outline" size={12} color={colors.amber} />
+              )}
+              <Text style={[styles.chipText, styles.chipTextPerson]}>{chip.label}</Text>
+            </TouchableOpacity>
           ) : (
-            <Ionicons name="person-outline" size={12} color={colors.amber} />
-          )}
-          <Text style={[styles.chipText, styles.chipTextPerson]}>{t("chat.person")}</Text>
-        </TouchableOpacity>
+            <TouchableOpacity
+              key={chip.label}
+              onPress={chip.onPress}
+              style={[styles.chip, chip.kind === "book" ? styles.chipBook : null]}
+              accessibilityRole="button"
+              accessibilityLabel={chip.label}
+            >
+              {chip.kind === "book" ? (
+                <Ionicons name="calendar-outline" size={12} color={colors.teal} />
+              ) : null}
+              <Text
+                style={[styles.chipText, chip.kind === "book" ? styles.chipTextBook : null]}
+              >
+                {chip.label}
+              </Text>
+            </TouchableOpacity>
+          )
+        )}
       </ScrollView>
 
       <View style={styles.composer}>
@@ -925,6 +984,8 @@ const styles = StyleSheet.create({
     backgroundColor: "rgba(255,255,255,0.05)",
   },
   chipPerson: { borderColor: `${colors.amber}45`, backgroundColor: `${colors.amber}12` },
+  chipBook: { borderColor: `${colors.teal}45`, backgroundColor: `${colors.teal}12` },
+  chipTextBook: { color: colors.teal },
   chipText: { ...typography.small, color: colors.textMuted },
   chipTextPerson: { color: colors.amber },
 

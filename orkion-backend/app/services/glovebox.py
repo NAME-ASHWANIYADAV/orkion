@@ -48,6 +48,12 @@ NOTICE_DAYS: dict[DocType, int] = {
     DocType.insurance: 30,
     DocType.puc: 15,
     DocType.registration: 60,
+    # The warranty card gets the longest notice of the five: an extended plan
+    # has to be bought before cover lapses, not after.
+    DocType.warranty_card: 60,
+    # FASTag KYC lapses on a date like the rest, and a blocked tag at a toll
+    # booth is exactly the surprise this feature exists to prevent.
+    DocType.fastag: 30,
 }
 
 #: A paper that has already lapsed is still worth one word, for this long after.

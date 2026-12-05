@@ -17,6 +17,9 @@ const DEMO_ACCOUNTS: Record<"owner" | "staff", Array<{ label: string; email: str
   staff: [
     { label: "Rahul — dealer admin", email: "rahul.sharma@prestige.in", password: "Orkion@123" },
     { label: "Anjali — service advisor", email: "anjali.singh@prestige.in", password: "Orkion@123" },
+    { label: "Kiran — service manager", email: "kiran.rao@prestige.in", password: "Orkion@123" },
+    { label: "Sameer — BDC agent", email: "sameer.khan@prestige.in", password: "Orkion@123" },
+    { label: "Ravi — salesperson", email: "ravi.kumar@prestige.in", password: "Orkion@123" },
   ],
 };
 

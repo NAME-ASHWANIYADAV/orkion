@@ -607,8 +607,16 @@ async def build_timeline(
         )
 
     # ── warranty end ──
+    # Cover ends on whichever limit arrives first. For a high-mileage owner
+    # that is the distance limit, often years before the printed date, and
+    # placing the item on the printed date pushed it past the 12-month horizon
+    # and off the timeline altogether — the one thing this feature exists to
+    # show. `effective_days_remaining` is the honest date, so it is the one used.
     if warranty.get("expiry_date"):
         expiry = date.fromisoformat(warranty["expiry_date"])
+        effective_days = warranty.get("effective_days_remaining")
+        if warranty.get("limited_by") == "distance" and effective_days is not None:
+            expiry = min(expiry, today + timedelta(days=int(effective_days)))
         if expiry <= horizon:
             by = warranty.get("limited_by")
             if by == "distance" and warranty.get("km_remaining") is not None:

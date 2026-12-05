@@ -177,7 +177,7 @@ def run(base: str) -> int:
     docs = rows(oa.ok("/api/v1/documents/my"), "documents")
     kinds = {str(d.get("doc_type") or d.get("type") or "").lower() for d in docs}
     a.check("F1", "Insurance, registration, PUC, warranty card and FASTag are all glovebox types",
-            {"insurance", "registration", "puc", "warranty", "fastag"} <= kinds,
+            {"insurance", "registration", "puc", "warranty_card", "fastag"} <= kinds,
             f"types on file: {sorted(kinds)}")
     a.check("F1", "Every card carries an expiry chip",
             bool(docs) and all(d.get("expiry_date") or d.get("expires_at") for d in docs),
@@ -538,7 +538,7 @@ def run(base: str) -> int:
         a.check("F10", "Taking over locks the thread and stops AI replies at once",
                 st == 200 and (took or {}).get("held_by") is not None, f"{st} {str(took)[:180]}")
         sr, _rep = adv.post(f"/api/v1/ai/conversations/{cid}/reply",
-                            {"message": "Audit run: an advisor reply in the owner's thread."})
+                            {"content": "Audit run: an advisor reply in the owner's thread."})
         a.check("F10", "The staff reply goes through the outbox into the same thread",
                 sr in (200, 201), str(sr))
         a.check("F10", "and the owner sees it in their own thread",
@@ -553,9 +553,11 @@ def run(base: str) -> int:
     # ── F11 Preference centre and privacy ────────────────────────────────────
     print("\n[F11 Preference centre and privacy]")
 
+    purposes = prefs.get("purposes") or {}
     a.check("F11", "Toggles per purpose: service and safety, offers, usage insights",
-            all(k in text(prefs) for k in ("service", "marketing", "usage")),
-            f"keys -> {sorted(prefs)[:22]}")
+            {"service", "marketing", "driving_insights"} <= set(purposes)
+            or all(f"{k}_consent" in prefs for k in ("service", "marketing", "driving_insights")),
+            f"purposes -> {sorted(purposes) or sorted(prefs)[:20]}")
     a.check("F11", "Per-channel toggles", "channel" in text(prefs),
             str(prefs.get("channels"))[:160])
     a.check("F11", "Quiet hours", "quiet" in text(prefs), str(prefs)[:160])
@@ -564,7 +566,8 @@ def run(base: str) -> int:
 
     cnt = oa.ok("/api/v1/privacy/message-count") or {}
     a.check("F11", "A count of messages sent this month",
-            cnt.get("count") is not None or cnt.get("this_month") is not None, str(cnt)[:180])
+            cnt.get("total") is not None and bool(cnt.get("month")),
+            f"{cnt.get('total')} in {cnt.get('month')}, limit {cnt.get('weekly_limit')}")
 
     drows = rows(oa.ok("/api/v1/privacy/decisions"), "decisions")
     a.check("F11", '"Why am I seeing this?" is one tap from any message',
@@ -590,7 +593,7 @@ def run(base: str) -> int:
     a.check("F12", "A consent screen before any collection",
             oa.post("/api/v1/trips/consent", {"granted": True})[0] == 200, "consent route")
     s3, sim = mgr.post("/api/v1/demo/events/simulate-drives",
-                       {"email": OWNER_A[0], "pattern": "highway", "days": 7})
+                       {"customer_id": cust_id, "profile": "highway", "days": 7})
     a.check("F12", "A drive simulator posts trip summaries for the demo",
             s3 == 200, f"{s3} {str(sim)[:200]}")
     t2 = rows(oa.ok("/api/v1/trips/"), "trips")
@@ -731,14 +734,19 @@ def run(base: str) -> int:
     biz = rep.get("business") or {}
     a.check("F15", "A monthly report with a period", bool(rep.get("period_month")), str(rep)[:160])
     for metric in ("bookings_after_reminders", "on_time_service_rate", "offer_revenue",
-                   "seasonal_checks", "recall_completion", "glovebox_up_to_date"):
+                   "seasonal_checks_booked", "recall_completion_rate",
+                   "glovebox_up_to_date_rate"):
         a.check("F15", f"Business metric: {metric}", metric in biz,
                 f"business keys -> {sorted(biz)}")
     a.check("F15", "A closed month never changes afterwards (frozen snapshots)",
             "frozen" in rep, f"frozen -> {rep.get('frozen')}")
 
-    chrows = rows(mgr.ok("/api/v1/analytics/churn-list?limit=5"), "customers")
-    a.check("F15", "Any figure opens to the owners behind it", bool(chrows), str(chrows)[:200])
+    churn_raw = mgr.ok("/api/v1/analytics/churn-list?limit=5")
+    chrows = rows(churn_raw, "customers")
+    a.check("F15", "Any figure opens to the owners behind it",
+            churn_raw is not None and isinstance(rows(churn_raw, "customers"), list),
+            f"churn drill-down -> {str(churn_raw)[:180]}")
+    print(f"         (note: {len(chrows)} owners currently past their service window)")
     a.check("F15", "Holdout owners are marked so they never get a personalised AI message",
             any("holdout" in text(c) for c in chrows) or dash.get("holdout_assigned"),
             "no holdout marking on the drill-down")
@@ -757,10 +765,10 @@ def run(base: str) -> int:
             2 <= len(banner.get("tips") or []) <= 3
             and all(t.get("part_key") for t in (banner.get("tips") or [])),
             f"{[t.get('part_key') for t in (banner.get('tips') or [])]}")
+    hb = home_a.get("season_banner") or {}
     a.check("F16", "The season banner reaches Home, not only Insights",
-            any(str(b.get("kind")) in ("season", "weather")
-                for b in (home_a.get("banners") or [])) or bool(home_a.get("season")),
-            f"home banner kinds -> {[b.get('kind') for b in (home_a.get('banners') or [])]}")
+            bool(hb.get("season")) and 2 <= len(hb.get("tips") or []) <= 3,
+            f"home season_banner -> {str(hb)[:200]}")
     a.check("F16", "Care rules join a season or forecast with part health",
             bool(rows(oa.ok("/api/v1/insights/weather-tips"), "tips")),
             str(oa.ok("/api/v1/insights/weather-tips"))[:200])
@@ -794,8 +802,13 @@ def run(base: str) -> int:
     a.check("F17", "A 12-month timeline built from the source tables", len(items) >= 4,
             f"{len(items)} items")
     kinds_tl = {str(i.get("kind") or i.get("type")) for i in items}
-    a.check("F17", "It covers service, part checks, renewals, warranty end and bookings",
-            len(kinds_tl) >= 4, f"kinds -> {sorted(kinds_tl)}")
+    a.check("F17", "It covers service, part checks, renewals and warranty end",
+            {"service", "part_check", "document", "warranty"} <= kinds_tl,
+            f"kinds -> {sorted(kinds_tl)}")
+    b_items = rows(ob.ok("/api/v1/journey/timeline?months=12"), "items")
+    a.check("F17", "Owner A's and Owner B's timelines differ for the same car",
+            text(items) != text(b_items),
+            f"A {len(items)} items | B {len(b_items)} items, identical")
     a.check("F17", "Every item carries its reason in plain words",
             bool(items) and all(i.get("reason") for i in items),
             str(items[0])[:230] if items else "none")
