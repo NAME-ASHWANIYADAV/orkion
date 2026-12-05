@@ -791,12 +791,30 @@ def run(base: str) -> int:
     a.check("F15", "A closed month never changes afterwards (frozen snapshots)",
             "frozen" in rep, f"frozen -> {rep.get('frozen')}")
 
-    churn_raw = mgr.ok("/api/v1/analytics/churn-list?limit=5")
+    churn_raw = mgr.ok("/api/v1/analytics/churn-list?limit=20")
     chrows = rows(churn_raw, "customers")
     a.check("F15", "Any figure opens to the owners behind it",
-            churn_raw is not None and isinstance(rows(churn_raw, "customers"), list),
+            churn_raw is not None and isinstance(chrows, list),
             f"churn drill-down -> {str(churn_raw)[:180]}")
-    print(f"         (note: {len(chrows)} owners currently past their service window)")
+    # A figure that opens to an empty list proves nothing, and the risk score
+    # was once reachable above the bar only by an owner who had both lapsed and
+    # complained, so this names the owners it finds.
+    a.check("F15", "The at-risk figure opens to owners by name, not an empty list",
+            bool(chrows) and all(r.get("full_name") for r in chrows),
+            f"{len(chrows)} owners: {[r.get('full_name') for r in chrows]}")
+    a.check("F15", "Each at-risk owner carries the reason in plain words",
+            bool(chrows) and all(r.get("reasons") for r in chrows),
+            "; ".join(f"{r.get('full_name')}: {r.get('reasons')}" for r in chrows[:3]))
+    a.check("F15", "Lapsing alone puts an owner at risk, with no complaint needed",
+            any(not r.get("has_open_complaint") and (r.get("churn_risk_score") or 0) > 0.5
+                for r in chrows),
+            "; ".join(f"{r.get('full_name')} {r.get('churn_risk_score')} "
+                      f"complaint={r.get('has_open_complaint')}" for r in chrows[:3]))
+    # The headline and the list behind it once used different bars, so the
+    # dashboard said one owner while the list named two.
+    a.check("F15", "The headline at-risk count matches the list it opens to",
+            (kpis or {}).get("high_churn_risk") == len(chrows),
+            f"headline {(kpis or {}).get('high_churn_risk')} vs {len(chrows)} in the list")
     a.check("F15", "Holdout owners are marked so they never get a personalised AI message",
             any("holdout" in text(c) for c in chrows) or dash.get("holdout_assigned"),
             "no holdout marking on the drill-down")

@@ -60,6 +60,11 @@ ARMS = ("ai", "holdout")
 
 # Delivered means it left the building. Queued and cancelled messages are not
 # delivered, so they never sit in the denominator of a reply rate.
+# Above this, an owner counts as at risk of leaving. The headline figure and
+# the list it opens to once read 0.6 and 0.5, so the dashboard said one owner
+# while the list behind it named two. One number, read by both.
+AT_RISK = 0.5
+
 DELIVERED_STATUSES = ("sent", "delivered")
 
 # How long without a workshop visit before an owner counts as lapsed.
@@ -257,7 +262,7 @@ async def compute_metrics(
         .scalars()
         .all()
     )
-    at_risk = sum(1 for t in twins if (t.churn_risk_score or 0) > 0.6)
+    at_risk = sum(1 for t in twins if (t.churn_risk_score or 0) > AT_RISK)
 
     # ── lifetime value ──
     clvs = [float(t.clv_estimate) for t in twins if t.clv_estimate is not None]

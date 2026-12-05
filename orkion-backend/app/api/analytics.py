@@ -32,6 +32,7 @@ from app.models.staff import StaffRole, StaffUser
 from app.models.vehicle import Vehicle
 from app.services.clock import now, today
 from app.services.kpi import (
+    AT_RISK,
     DELIVERED_STATUSES,
     month_bounds,
     service_times,
@@ -230,7 +231,7 @@ async def get_kpis(
     high_churn = await session.scalar(
         select(func.count(OwnerTwin.id)).where(
             OwnerTwin.tenant_id == tenant_id,
-            OwnerTwin.churn_risk_score > 0.6,
+            OwnerTwin.churn_risk_score > AT_RISK,
         )
     )
     outbox_queued = await session.scalar(
@@ -292,7 +293,7 @@ async def get_churn_list(
             .join(OwnerAccount, Customer.owner_account_id == OwnerAccount.id)
             .where(
                 OwnerTwin.tenant_id == staff.tenant_id,
-                OwnerTwin.churn_risk_score > 0.5,
+                OwnerTwin.churn_risk_score > AT_RISK,
             )
             .order_by(OwnerTwin.churn_risk_score.desc())
             .limit(limit)
