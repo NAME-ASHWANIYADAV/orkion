@@ -96,6 +96,26 @@ def sign_in(base: str, kind: str, email: str, password: str):
     return Api(base, token) if token else None
 
 
+def _personal_due_answer(due: dict, reply: str) -> bool:
+    """Does the answer carry a figure the app worked out for THIS owner?
+
+    Either the due odometer or the due date will do. An owner already past the
+    window is told how far past they are rather than the odometer they were due
+    at, so insisting on the kilometre figure alone failed a correct answer.
+    """
+    if str(due.get("due_km") or "zz") in reply.replace(",", ""):
+        return True
+    due_from = str(due.get("due_from") or "")
+    if len(due_from) != 10:
+        return False
+    if due_from in reply:
+        return True
+    year, month, day = due_from.split("-")
+    month_name = ("Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                  "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")[int(month) - 1]
+    return str(int(day)) in reply and month_name in reply
+
+
 def rows(obj, key):
     """A list body and a {key: [...]} body both read the same way."""
     if isinstance(obj, list):
@@ -363,8 +383,9 @@ def run(base: str) -> int:
     reply = reply if isinstance(reply, dict) else {}
     rtext = str(reply.get("reply") or reply.get("message") or "")
     a.check("F4", '"When is my next service?" returns the app\'s personal due date',
-            s == 200 and str(due_a.get("due_km") or "zz") in rtext.replace(",", ""),
-            f"reply -> {rtext[:220]}")
+            s == 200 and _personal_due_answer(due_a, rtext),
+            f"due {due_a.get('due_from')} / {due_a.get('due_km')} km "
+            f"— reply -> {rtext[:200]}")
     a.check("F4", "Answers cite the passages and records they used",
             bool(reply.get("citations")), f"citations -> {str(reply.get('citations'))[:180]}")
     a.check("F4", "Every reply carries a decision id so Why can open it",
