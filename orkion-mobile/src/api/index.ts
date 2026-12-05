@@ -1255,7 +1255,16 @@ export const staff = {
       "staff"
     );
   },
-  updateTask: (id: string, data: { status?: string; outcome?: string; snooze_until?: string }) =>
+  /** The server takes an action, not a status, and refuses a completion with no outcome. */
+  updateTask: (
+    id: string,
+    data: {
+      action: "claim" | "complete" | "snooze" | "release";
+      outcome?: string;
+      snooze_until?: string;
+      note?: string;
+    },
+  ) =>
     patch(`/api/v1/staff/tasks/${id}`, data, "staff"),
   tradeInLeads: () =>
     request<StaffTask[] | { leads: StaffTask[] }>("/api/v1/staff/trade-in-leads", "staff"),
@@ -1272,6 +1281,9 @@ export const staff = {
       "/api/v1/ai/conversations",
       "staff"
     ),
+  /** The whole thread, oldest first, with who said each line. */
+  conversationMessages: (conversationId: string) =>
+    request<ChatMessage[]>(`/api/v1/ai/conversations/${conversationId}/messages`, "staff"),
   takeOver: (conversationId: string) =>
     post(`/api/v1/ai/conversations/${conversationId}/take-over`, undefined, "staff"),
   handBack: (conversationId: string) =>
@@ -1310,7 +1322,8 @@ export interface ArmMetrics {
 
 export const analytics = {
   kpis: () => request<KPIs>("/api/v1/analytics/kpis", "staff"),
-  churnList: () => request<any[]>("/api/v1/analytics/churn-risk", "staff"),
+  churnList: (limit = 20) =>
+    request<any[]>(`/api/v1/analytics/churn-list?limit=${limit}`, "staff"),
   serviceSummary: () =>
     request<{ repair_orders_by_status: Record<string, number> }>(
       "/api/v1/analytics/service-summary",
@@ -1326,7 +1339,9 @@ export const analytics = {
     }>(`/api/v1/analytics/dashboard${month ? `?month=${month}` : ""}`, "staff"),
   report: (month?: string) =>
     request<any>(`/api/v1/analytics/report${month ? `?month=${month}` : ""}`, "staff"),
-  closeMonth: (month: string) => post("/api/v1/analytics/close-month", { month }, "staff"),
+  // The month is a query parameter, not a body.
+  closeMonth: (month: string) =>
+    post(`/api/v1/analytics/close-month?month=${encodeURIComponent(month)}`, undefined, "staff"),
   assignHoldout: () => post("/api/v1/analytics/assign-holdout", undefined, "staff"),
 };
 

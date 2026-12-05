@@ -167,7 +167,7 @@ export default function StaffCasesScreen() {
     }
   };
 
-  const confirmMove = (row: CaseRow, status: string, label: string) => {
+  const confirmMove = (row: CaseRow, status: string) => {
     if (status === "closed") {
       Alert.alert(
         "Close this case?",
@@ -377,7 +377,7 @@ export default function StaffCasesScreen() {
                       key={step.status}
                       disabled={saving}
                       style={styles.moveBtn}
-                      onPress={() => confirmMove(selected, step.status, step.label)}
+                      onPress={() => confirmMove(selected, step.status)}
                     >
                       {saving ? (
                         <ActivityIndicator size="small" color="#000" />

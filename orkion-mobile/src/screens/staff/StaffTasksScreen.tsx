@@ -28,7 +28,7 @@ import { ApiError, demo, staff } from "@/api";
 import type { StaffIdentity, StaffTask } from "@/api";
 import Card from "@/components/Card";
 import ServerBanner from "@/components/ServerBanner";
-import { fmtDate, fmtLabel, fmtRelative } from "@/lib/format";
+import { fmtDate, fmtLabel } from "@/lib/format";
 import { colors, radius, spacing, typography } from "@/theme";
 
 /** What the server sends beyond the declared `StaffTask`. */

@@ -37,6 +37,10 @@ import StaffDashboardScreen from "@/screens/staff/StaffDashboardScreen";
 import Owner360Screen from "@/screens/staff/Owner360Screen";
 import StaffCasesScreen from "@/screens/staff/StaffCasesScreen";
 import StaffInsightsScreen from "@/screens/staff/StaffInsightsScreen";
+import StaffConversationsScreen from "@/screens/staff/StaffConversationsScreen";
+import StaffTasksScreen from "@/screens/staff/StaffTasksScreen";
+import DemoPanelScreen from "@/screens/staff/DemoPanelScreen";
+import TradeInLeadsScreen from "@/screens/staff/TradeInLeadsScreen";
 
 const Stack = createNativeStackNavigator();
 const Tab = createBottomTabNavigator();
@@ -86,19 +90,34 @@ function StaffTabs() {
       }}
     >
       <Tab.Screen
-        name="Customers"
+        name="StaffDashboard"
         component={StaffDashboardScreen}
-        options={{ tabBarIcon: ({ focused, color, size }) => <Ionicons name={focused ? "people" : "people-outline"} size={size} color={color} /> }}
+        options={{
+          title: "Owners",
+          tabBarIcon: ({ focused, color, size }) => (
+            <Ionicons name={focused ? "people" : "people-outline"} size={size} color={color} />
+          ),
+        }}
       />
       <Tab.Screen
-        name="Cases"
+        name="StaffCases"
         component={StaffCasesScreen}
-        options={{ tabBarIcon: ({ focused, color, size }) => <Ionicons name={focused ? "alert-circle" : "alert-circle-outline"} size={size} color={color} /> }}
+        options={{
+          title: "Cases",
+          tabBarIcon: ({ focused, color, size }) => (
+            <Ionicons name={focused ? "alert-circle" : "alert-circle-outline"} size={size} color={color} />
+          ),
+        }}
       />
       <Tab.Screen
-        name="Dashboard"
+        name="StaffInsights"
         component={StaffInsightsScreen}
-        options={{ tabBarIcon: ({ focused, color, size }) => <Ionicons name={focused ? "stats-chart" : "stats-chart-outline"} size={size} color={color} /> }}
+        options={{
+          title: "Numbers",
+          tabBarIcon: ({ focused, color, size }) => (
+            <Ionicons name={focused ? "stats-chart" : "stats-chart-outline"} size={size} color={color} />
+          ),
+        }}
       />
     </Tab.Navigator>
   );
@@ -156,6 +175,10 @@ export default function AppNavigator() {
         {/* Staff */}
         <Stack.Screen name="StaffTabs" component={StaffTabs} />
         <Stack.Screen name="Owner360" component={Owner360Screen} />
+        <Stack.Screen name="Conversations" component={StaffConversationsScreen} />
+        <Stack.Screen name="Tasks" component={StaffTasksScreen} />
+        <Stack.Screen name="TradeInLeads" component={TradeInLeadsScreen} />
+        <Stack.Screen name="DemoPanel" component={DemoPanelScreen} />
       </Stack.Navigator>
     </NavigationContainer>
   );

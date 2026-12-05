@@ -119,6 +119,7 @@ export default function StaffConversationsScreen() {
   const [sending, setSending] = useState(false);
   const [busy, setBusy] = useState(false);
   const scroller = useRef<ScrollView | null>(null);
+  const consumed = useRef<string | null>(null);
 
   const load = useCallback(async () => {
     setError(null);
@@ -169,11 +170,14 @@ export default function StaffConversationsScreen() {
     [loadThread]
   );
 
-  // A row tapped on the dashboard arrives as a route param.
+  // A row tapped on the dashboard, or on a task, arrives as a route param. It
+  // is opened once: closing the thread has to leave the list, not spring back.
   useFocusEffect(
     useCallback(() => {
-      if (params.openConversationId && params.openConversationId !== openId) {
-        open(params.openConversationId);
+      const wanted = params.openConversationId;
+      if (wanted && consumed.current !== wanted) {
+        consumed.current = wanted;
+        open(wanted);
       }
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [params.openConversationId])

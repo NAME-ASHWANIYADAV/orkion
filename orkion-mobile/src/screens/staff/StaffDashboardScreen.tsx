@@ -125,9 +125,15 @@ export default function StaffDashboardScreen() {
       }
 
       // The trade-in queue belongs to sales. An advisor simply does not see it.
+      // Only the ones still to call are counted, which is exactly what the
+      // trade-in screen opens on, so the tile and that list always match.
       if (TRADE_IN_ROLES.includes(identity.role)) {
         const leadPayload = await staff.tradeInLeads().catch(() => null);
-        setLeads(leadPayload ? list<TaskRow>(leadPayload as any, "leads") : null);
+        setLeads(
+          leadPayload
+            ? list<TaskRow>(leadPayload as any, "leads").filter((l) => l.status !== "done")
+            : null
+        );
       } else {
         setLeads(null);
       }
