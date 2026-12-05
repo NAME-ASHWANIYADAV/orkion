@@ -435,10 +435,12 @@ async def list_my_appointments(
     store_cache: dict = {}
     for appt, slot in rows:
         changeable = _can_change(appt, slot, now_date)
-        store = store_cache.get(appt.store_id)
-        if store is None and appt.store_id is not None:
-            store = await session.get(Store, appt.store_id)
-            store_cache[appt.store_id] = store
+        # A booking carries no store of its own; the slot it sits in does.
+        store_id = slot.store_id if slot is not None else None
+        store = store_cache.get(store_id)
+        if store is None and store_id is not None:
+            store = await session.get(Store, store_id)
+            store_cache[store_id] = store
         leave, drive, benefits = await _filled(session, appt, slot, customer, store)
         out.append(
             {

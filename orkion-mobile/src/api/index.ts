@@ -1220,12 +1220,20 @@ export interface StaffTask {
   priority: string;
   status: string;
   customer_id: string | null;
-  customer_name?: string | null;
-  vehicle_label?: string | null;
-  payload_json?: Record<string, unknown>;
+  /** The server calls the person an owner, not a customer. */
+  owner_name?: string | null;
+  vehicle_id?: string | null;
+  store_name?: string | null;
+  case_id?: string | null;
+  conversation_id?: string | null;
+  assigned_to_id?: string | null;
+  assigned_role?: string | null;
+  outcome?: string | null;
+  payload?: Record<string, unknown>;
   due_at: string | null;
   snooze_until: string | null;
   created_at: string;
+  updated_at?: string;
 }
 
 export interface RolePermissions {
@@ -1243,22 +1251,31 @@ export interface PermissionMatrix {
 
 export interface StaffCounts {
   open_cases: number;
-  open_tasks: number;
-  queued_messages: number;
+  /** Everything open in scope, against only this person's own queue. */
+  tasks_open: number;
+  my_open_tasks: number;
+  tasks_by_type: Record<string, number>;
+  unanswered_handoffs: number;
   customers: number;
-  [k: string]: number;
+  store_id?: string | null;
+  scope?: string;
+  [k: string]: unknown;
 }
 
 export interface ConversationRow {
   id: string;
   customer_id: string;
-  customer_name: string;
+  owner_name: string | null;
+  status: string;
   last_message: string | null;
-  last_message_at: string | null;
-  held_by_id: string | null;
-  held_by_name: string | null;
+  message_count: number;
+  /** Held means an advisor has the thread and ORKION has stopped replying. */
+  held: boolean;
+  held_by: { id: string; name: string | null } | null;
+  held_at: string | null;
   unread: number;
-  case_id: string | null;
+  case: { id: string; status: string } | null;
+  updated_at: string | null;
 }
 
 export const staff = {

@@ -42,7 +42,7 @@ from app.models.service import Appointment, RepairOrder, WorkshopSlot
 from app.models.staff import StaffRole, StaffUser
 from app.models.store import Store
 from app.models.tenant import Tenant
-from app.models.vehicle import Deal, Vehicle
+from app.models.vehicle import Deal, Vehicle, VehicleModel
 from app.services import clock
 from app.services.clock import now, today
 from app.services.decisions import as_dict, latest_for_customer
@@ -345,6 +345,9 @@ class CustomerListItem(BaseModel):
     phone: str | None = None
     preferred_channel: str
     vehicle_count: int
+    # The car, so a row reads "Hyundai Creta SX · arjun@…" and not an email
+    # alone. The owners list has rendered this all along; nothing sent it.
+    vehicle_label: str | None = None
     store_id: uuid.UUID | None = None
     store_name: str | None = None
     churn_risk_score: float | None = None
@@ -391,9 +394,14 @@ async def list_customers(
             OwnerTwin.churn_risk_score,
             OwnerTwin.stage,
             OwnerTwin.has_open_complaint,
+            # One name per owner even when they keep two cars: the list is a
+            # list of people, so the newest car speaks for the row.
+            func.min(VehicleModel.make).label("make"),
+            func.min(VehicleModel.model).label("model"),
         )
         .join(OwnerAccount, Customer.owner_account_id == OwnerAccount.id)
         .outerjoin(Vehicle, Vehicle.customer_id == Customer.id)
+        .outerjoin(VehicleModel, Vehicle.vehicle_model_id == VehicleModel.id)
         .outerjoin(OwnerTwin, OwnerTwin.customer_id == Customer.id)
         .where(*customer_scope(staff))
         .group_by(Customer.id, OwnerAccount.id, OwnerTwin.id)
@@ -409,9 +417,18 @@ async def list_customers(
 
     names = await _store_names(db, staff.tenant_id)
     items = []
-    for customer, owner, vehicle_count, store_id, churn, stage, complaint in (
-        await db.execute(query)
-    ).all():
+    for (
+        customer,
+        owner,
+        vehicle_count,
+        store_id,
+        churn,
+        stage,
+        complaint,
+        make,
+        model,
+    ) in (await db.execute(query)).all():
+        label = " ".join(p for p in (make, model) if p) or None
         items.append(
             CustomerListItem(
                 id=customer.id,
@@ -421,6 +438,7 @@ async def list_customers(
                 phone=owner.phone,
                 preferred_channel=_enum(customer.preferred_channel),
                 vehicle_count=vehicle_count or 0,
+                vehicle_label=label,
                 store_id=store_id,
                 store_name=names.get(store_id),
                 churn_risk_score=churn,
