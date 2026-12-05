@@ -1,26 +1,69 @@
+/**
+ * One palette, read by every screen.
+ *
+ * The app was white-on-midnight. It now reads as paper: a light grey page,
+ * white cards, near-black ink. Almost nothing outside this file names a
+ * colour, so the whole app turned over when these values did.
+ *
+ * Two surfaces stay dark on purpose — the slide-out menu and the raised tab
+ * button — because the car and the navigation should sit visually *behind*
+ * the page rather than beside it. Those read `colors.ink*` rather than
+ * inventing their own values.
+ */
+
+const ink = "#0f1b33"; // near-black navy: body text and dark surfaces
+const teal = "#00a98f";
+
 export const colors = {
-  midnight: "#0a0e27",
-  navy: "#0d1757",
-  teal: "#00bfa5",
-  tealDark: "#009688",
-  tealLight: "#4dd0c4",
-  red: "#ef4444",
-  yellow: "#facc15",
-  orange: "#fb923c",
-  amber: "#fbbf24",
-  blue: "#60a5fa",
-  purple: "#a78bfa",
-  green: "#4ade80",
+  /* The page itself */
+  page: "#eef1f6",
+  pageAlt: "#e6eaf2",
 
-  // Cards / surfaces
-  card: "rgba(13,23,87,0.6)",
-  cardBorder: "rgba(255,255,255,0.08)",
-  navBg: "rgba(10,14,39,0.95)",
+  /* Accents */
+  teal,
+  tealDark: "#00836f",
+  tealLight: "#d6f3ec",
+  red: "#e5484d",
+  redLight: "#fdeaea",
+  yellow: "#e0a800",
+  orange: "#ef7c26",
+  orangeLight: "#fdeee1",
+  amber: "#d99000",
+  amberLight: "#fdf2da",
+  blue: "#2f6bf0",
+  blueLight: "#e6edfe",
+  purple: "#7c5cf0",
+  purpleLight: "#eee9fe",
+  green: "#17a34a",
+  greenLight: "#e3f6ea",
 
-  // Text
-  text: "#ffffff",
-  textMuted: "rgba(255,255,255,0.5)",
-  textFaint: "rgba(255,255,255,0.3)",
+  /* Cards and surfaces */
+  card: "#ffffff",
+  cardAlt: "#f6f8fc",
+  cardBorder: "rgba(15,27,51,0.08)",
+  divider: "rgba(15,27,51,0.06)",
+  navBg: "#ffffff",
+
+  /* The two deliberately dark surfaces */
+  ink,
+  inkDeep: "#0a1222",
+  inkCard: "#17243f",
+  inkBorder: "rgba(255,255,255,0.10)",
+  inkText: "#ffffff",
+  inkMuted: "rgba(255,255,255,0.58)",
+  inkFaint: "rgba(255,255,255,0.34)",
+
+  /* Text */
+  text: ink,
+  textMuted: "rgba(15,27,51,0.58)",
+  textFaint: "rgba(15,27,51,0.36)",
+
+  /* Thirty screens still name these two for their page and their cards. They
+     point at the light surfaces now, so those screens turned over with the
+     palette instead of needing thirty edits. The genuinely dark surfaces name
+     `ink*` above and are unaffected. */
+  midnight: "#eef1f6",
+  navy: "#ffffff",
 };
 
 export const spacing = {
@@ -35,15 +78,41 @@ export const radius = {
   sm: 8,
   md: 12,
   lg: 16,
-  xl: 20,
+  xl: 22,
   full: 999,
 };
 
 export const typography = {
   h1: { fontSize: 24, fontWeight: "700" as const, color: colors.text },
-  h2: { fontSize: 20, fontWeight: "600" as const, color: colors.text },
+  h2: { fontSize: 20, fontWeight: "700" as const, color: colors.text },
   h3: { fontSize: 16, fontWeight: "600" as const, color: colors.text },
   body: { fontSize: 14, fontWeight: "400" as const, color: colors.text },
   small: { fontSize: 12, fontWeight: "400" as const, color: colors.textMuted },
   caption: { fontSize: 11, fontWeight: "400" as const, color: colors.textFaint },
+};
+
+/** The soft lift every white card sits on. */
+export const shadow = {
+  card: {
+    shadowColor: "#0f1b33",
+    shadowOpacity: 0.06,
+    shadowRadius: 14,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 2,
+  },
+  raised: {
+    shadowColor: "#0f1b33",
+    shadowOpacity: 0.18,
+    shadowRadius: 16,
+    shadowOffset: { width: 0, height: 6 },
+    elevation: 8,
+  },
+};
+
+/** Part-health and status colours, so one status looks the same everywhere. */
+export const statusColor: Record<string, { fg: string; bg: string }> = {
+  good: { fg: colors.green, bg: colors.greenLight },
+  watch_soon: { fg: colors.amber, bg: colors.amberLight },
+  due: { fg: colors.red, bg: colors.redLight },
+  overdue: { fg: colors.red, bg: colors.redLight },
 };

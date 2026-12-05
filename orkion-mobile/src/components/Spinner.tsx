@@ -11,5 +11,5 @@ export default function Spinner() {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, justifyContent: "center", alignItems: "center", backgroundColor: colors.midnight },
+  container: { flex: 1, justifyContent: "center", alignItems: "center", backgroundColor: colors.page },
 });

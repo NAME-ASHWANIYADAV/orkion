@@ -1,4 +1,4 @@
-import * as SecureStore from "expo-secure-store";
+import { readToken, removeToken, writeToken } from "./storage";
 
 export const API_URL = "https://orkion.onrender.com";
 
@@ -8,7 +8,7 @@ const OWNER_REFRESH_KEY = "orkion_refresh";
 const STAFF_REFRESH_KEY = "orkion_staff_refresh";
 
 export async function getOwnerToken(): Promise<string | null> {
-  return SecureStore.getItemAsync(OWNER_TOKEN_KEY);
+  return readToken(OWNER_TOKEN_KEY);
 }
 
 /**
@@ -20,24 +20,24 @@ export async function getOwnerToken(): Promise<string | null> {
  * like a session that had simply run out.
  */
 export async function setOwnerToken(token: string, refresh?: string | null): Promise<void> {
-  await SecureStore.setItemAsync(OWNER_TOKEN_KEY, token);
-  if (refresh) await SecureStore.setItemAsync(OWNER_REFRESH_KEY, refresh);
+  await writeToken(OWNER_TOKEN_KEY, token);
+  if (refresh) await writeToken(OWNER_REFRESH_KEY, refresh);
 }
 
 export async function getStaffToken(): Promise<string | null> {
-  return SecureStore.getItemAsync(STAFF_TOKEN_KEY);
+  return readToken(STAFF_TOKEN_KEY);
 }
 
 export async function setStaffToken(token: string, refresh?: string | null): Promise<void> {
-  await SecureStore.setItemAsync(STAFF_TOKEN_KEY, token);
-  if (refresh) await SecureStore.setItemAsync(STAFF_REFRESH_KEY, refresh);
+  await writeToken(STAFF_TOKEN_KEY, token);
+  if (refresh) await writeToken(STAFF_REFRESH_KEY, refresh);
 }
 
 export async function clearTokens(): Promise<void> {
-  await SecureStore.deleteItemAsync(OWNER_TOKEN_KEY);
-  await SecureStore.deleteItemAsync(STAFF_TOKEN_KEY);
-  await SecureStore.deleteItemAsync(OWNER_REFRESH_KEY);
-  await SecureStore.deleteItemAsync(STAFF_REFRESH_KEY);
+  await removeToken(OWNER_TOKEN_KEY);
+  await removeToken(STAFF_TOKEN_KEY);
+  await removeToken(OWNER_REFRESH_KEY);
+  await removeToken(STAFF_REFRESH_KEY);
 }
 
 /* ------------------------------------------------------- a session running out */
@@ -64,7 +64,7 @@ async function renew(kind: "owner" | "staff"): Promise<string | null> {
 
   const attempt = (async () => {
     const key = kind === "owner" ? OWNER_REFRESH_KEY : STAFF_REFRESH_KEY;
-    const refresh = await SecureStore.getItemAsync(key);
+    const refresh = await readToken(key);
     if (!refresh) return null;
     try {
       const response = await fetchWithTimeout(
@@ -233,8 +233,8 @@ async function request<T>(
         const fresh = await renew(tokenType);
         if (fresh) return request<T>(path, tokenType, options, true);
         await (tokenType === "owner"
-          ? SecureStore.deleteItemAsync(OWNER_TOKEN_KEY)
-          : SecureStore.deleteItemAsync(STAFF_TOKEN_KEY));
+          ? removeToken(OWNER_TOKEN_KEY)
+          : removeToken(STAFF_TOKEN_KEY));
         authLostListeners.forEach((fn) => fn(tokenType));
         throw new ApiError("Your session has ended. Please sign in again.", 401);
       }

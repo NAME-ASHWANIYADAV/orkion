@@ -322,8 +322,8 @@ export default function PreferencesScreen() {
                   accessibilityRole="switch"
                   accessibilityLabel={purpose.title}
                   accessibilityState={{ checked: value }}
-                  trackColor={{ false: "rgba(255,255,255,0.12)", true: `${colors.teal}60` }}
-                  thumbColor={value ? colors.teal : "#8a8a8a"}
+                  trackColor={{ false: "rgba(15,27,51,0.14)", true: `${colors.teal}70` }}
+                  thumbColor={value ? colors.teal : "#f4f6fa"}
                 />
               </View>
             );
@@ -391,8 +391,8 @@ export default function PreferencesScreen() {
                   accessibilityRole="switch"
                   accessibilityLabel={`${channel.title} messages`}
                   accessibilityState={{ checked: value }}
-                  trackColor={{ false: "rgba(255,255,255,0.12)", true: `${colors.teal}60` }}
-                  thumbColor={value ? colors.teal : "#8a8a8a"}
+                  trackColor={{ false: "rgba(15,27,51,0.14)", true: `${colors.teal}70` }}
+                  thumbColor={value ? colors.teal : "#f4f6fa"}
                 />
               </View>
             );
@@ -496,8 +496,8 @@ export default function PreferencesScreen() {
                   accessibilityRole="switch"
                   accessibilityLabel={topicLabels[key] ?? fmtLabel(key)}
                   accessibilityState={{ checked: value, disabled: locked }}
-                  trackColor={{ false: "rgba(255,255,255,0.12)", true: `${colors.teal}60` }}
-                  thumbColor={locked ? colors.textMuted : value ? colors.teal : "#8a8a8a"}
+                  trackColor={{ false: "rgba(15,27,51,0.14)", true: `${colors.teal}70` }}
+                  thumbColor={locked ? colors.textFaint : value ? colors.teal : "#f4f6fa"}
                 />
               </View>
             );

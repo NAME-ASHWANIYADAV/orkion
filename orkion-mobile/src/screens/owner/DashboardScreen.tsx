@@ -1,22 +1,23 @@
 /**
- * Home — the stage-aware screen.
+ * Home.
  *
- * Everything here comes from one call, `journey.home()`. The audit found Home
- * showing "Everything on track" at every stage of ownership, a distance-only
- * answer to "when is my next service?" that disagreed with Owner 360 and with
- * chat, a weekly card still showing km after driving-insights consent was
- * withdrawn, and no recall text anywhere.
+ * The car is the screen. Everything else is stacked under it in the order an
+ * owner asks for it: what the car is worth knowing about now, when it is next
+ * going in, what the weather is about to do to it, and what the next twelve
+ * months hold.
  *
- * So, in order:
- *   - the layout changes with `home.stage`, and each stage leads with what
- *     matters at that point in ownership;
- *   - banners render in the order the server sorted them, a safety recall
- *     first;
- *   - the next service is read only from `home.service_due`, as a range, with
- *     the distance limit beside it and the words "whichever comes first";
- *   - the weekly card is absent, not blanked, when consent is off.
+ * Two rules that earlier audits put here still hold:
+ *
+ *   - the next service is read only from `home.service_due`, as a range, so
+ *     Home, chat and the advisor's console cannot give different answers;
+ *   - the weekly card is absent rather than blanked when driving-insights
+ *     consent is off, and says whether its figures were measured or estimated.
+ *
+ * The car itself is drawn from the part-health data — see components/CarMap —
+ * so a red dot on the diagram and a red bar in the health card are the same
+ * fact rendered twice, never two separate opinions.
  */
-import React, { useCallback, useState } from "react";
+import React, { useCallback, useMemo, useState } from "react";
 import {
   Alert,
   RefreshControl,
@@ -28,1142 +29,813 @@ import {
 } from "react-native";
 import { useFocusEffect, useNavigation } from "@react-navigation/native";
 import { Ionicons } from "@expo/vector-icons";
-import { care, clearTokens, journey, owner } from "@/api";
-import type { HomeBanner, JourneyHome, OwnerProfile, Renewal, WarrantyStatus } from "@/api";
-import Card from "@/components/Card";
+import { care, journey, owner } from "@/api";
+import type {
+  JourneyHome,
+  OwnerProfile,
+  PartHealth,
+  TimelineItem,
+} from "@/api";
+import CarMap from "@/components/CarMap";
 import RecallBanner from "@/components/RecallBanner";
+import ServerBanner from "@/components/ServerBanner";
 import Spinner from "@/components/Spinner";
-import WhyChip from "@/components/WhyChip";
-import {
-  fmtDate,
-  fmtKm,
-  fmtLabel,
-  fmtPercent,
-  fmtRange,
-  fmtRelative,
-  fmtRupees,
-  fmtTime,
-} from "@/lib/format";
-import { colors, radius, spacing, typography } from "@/theme";
+import { fmtDate, fmtKm, fmtTime } from "@/lib/format";
+import { colors, radius, shadow, spacing, statusColor, typography } from "@/theme";
 
-const TILES = [
-  { label: "My Car", icon: "car-sport-outline", screen: "VehicleProfile", color: colors.teal },
-  { label: "Timeline", icon: "calendar-outline", screen: "Timeline", color: colors.blue },
-  { label: "Service", icon: "construct-outline", screen: "Service", color: colors.blue },
-  { label: "Offers", icon: "pricetag-outline", screen: "Offers", color: colors.green },
-  { label: "Warranty", icon: "shield-checkmark-outline", screen: "Warranty", color: colors.orange },
-  { label: "Trade-in", icon: "trending-up-outline", screen: "TradeIn", color: colors.purple },
-  { label: "Documents", icon: "document-text-outline", screen: "Documents", color: colors.purple },
-  { label: "Insights", icon: "stats-chart-outline", screen: "Insights", color: "#22d3ee" },
-  { label: "Loyalty", icon: "gift-outline", screen: "Loyalty", color: colors.yellow },
-  { label: "Chat", icon: "chatbubble-ellipses-outline", screen: "Chat", color: colors.teal },
-  { label: "Cases", icon: "alert-circle-outline", screen: "Cases", color: colors.red },
-  { label: "Settings", icon: "settings-outline", screen: "Preferences", color: colors.textMuted },
-] as const;
+/* ----------------------------------------------------------------- helpers */
 
-/** Tiles that live in the bottom tab bar rather than the stack. */
-const TAB_SCREENS = new Set(["Service", "Chat", "Loyalty", "Preferences"]);
+function greeting(iso?: string): string {
+  const hour = new Date().getHours();
+  if (hour < 12) return "Good morning";
+  if (hour < 17) return "Good afternoon";
+  return "Good evening";
+}
 
-const STAGE_STYLE: Record<string, { color: string; icon: string }> = {
-  new_owner: { color: colors.blue, icon: "sparkles-outline" },
-  routine: { color: colors.green, icon: "checkmark-circle-outline" },
-  warranty_ending: { color: colors.amber, icon: "alert-circle-outline" },
-  out_of_warranty: { color: colors.orange, icon: "shield-outline" },
-  replacement_window: { color: colors.purple, icon: "trending-up-outline" },
-  in_workshop: { color: colors.teal, icon: "construct-outline" },
-};
+/** "bronze" comes back lowercase; it is a name on the screen. */
+function titleCase(word: string): string {
+  return word ? word[0].toUpperCase() + word.slice(1) : word;
+}
 
-/**
- * What each stage leads with. The service card is always on the screen — it is
- * the shared answer — but only `routine` opens with it.
- */
-type Block = "lead" | "service" | "health" | "season" | "renewals" | "loyalty";
+function initials(name?: string | null): string {
+  const parts = (name || "").trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return "··";
+  return (parts[0][0] + (parts[1]?.[0] ?? "")).toUpperCase();
+}
 
-const STAGE_ORDER: Record<string, Block[]> = {
-  routine: ["service", "health", "season", "renewals", "loyalty"],
-  new_owner: ["lead", "service", "health", "season", "renewals", "loyalty"],
-  warranty_ending: ["lead", "service", "health", "season", "renewals", "loyalty"],
-  out_of_warranty: ["lead", "service", "health", "season", "renewals", "loyalty"],
-  replacement_window: ["lead", "service", "health", "season", "renewals", "loyalty"],
-  in_workshop: ["lead", "service", "health", "season", "renewals", "loyalty"],
-};
+/** "Maruti Suzuki Swift" and, under it, "ZXi · 2023 · DL 02 CD 5678". */
+function carLines(v?: JourneyHome["vehicle"]) {
+  if (!v) return { name: "Your car", detail: "" };
+  const name = [v.make, v.model].filter(Boolean).join(" ");
+  const detail = [v.variant, v.year, v.reg_number].filter(Boolean).join(" · ");
+  return { name, detail };
+}
 
-const RENEWAL_TONE: Record<string, string> = {
-  expired: colors.red,
-  due_soon: colors.amber,
-};
+const MONTH = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
+
+/** "DEC / 10", or "JUN–JUL" where the date is a range the app estimated. */
+function stamp(item: TimelineItem): { top: string; bottom: string } {
+  const from = item.date_from ? new Date(item.date_from) : null;
+  const to = item.date_to ? new Date(item.date_to) : null;
+  if (!from || Number.isNaN(from.valueOf())) return { top: "—", bottom: "" };
+  if (to && !Number.isNaN(to.valueOf()) && to.getMonth() !== from.getMonth()) {
+    return { top: `${MONTH[from.getMonth()]}–`, bottom: MONTH[to.getMonth()] };
+  }
+  return { top: MONTH[from.getMonth()], bottom: String(from.getDate()).padStart(2, "0") };
+}
+
+/* ------------------------------------------------------------------ screen */
 
 export default function DashboardScreen() {
   const navigation = useNavigation<any>();
-  const [profile, setProfile] = useState<OwnerProfile | null>(null);
   const [home, setHome] = useState<JourneyHome | null>(null);
-  // Only the warranty endpoint carries the covered / not-covered lists and the
-  // value packages, and only two stages lead with them.
-  const [warrantyDetail, setWarrantyDetail] = useState<WarrantyStatus | null>(null);
+  const [me, setMe] = useState<OwnerProfile | null>(null);
+  const [parts, setParts] = useState<PartHealth[]>([]);
+  const [items, setItems] = useState<TimelineItem[]>([]);
+  const [picked, setPicked] = useState<string | null>(null);
+  const [booking, setBooking] = useState(false);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [booking, setBooking] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
+    setError(null);
     try {
-      const [p, h] = await Promise.all([
-        owner.getProfile().catch(() => null),
+      const [h, profile, ph, tl] = await Promise.all([
         journey.home(),
+        owner.getProfile().catch(() => null),
+        journey.partHealth().catch(() => null),
+        journey.timeline(12).catch(() => null),
       ]);
-      setProfile(p);
       setHome(h);
-      if (h.stage === "warranty_ending" || h.stage === "out_of_warranty") {
-        setWarrantyDetail(await journey.warranty().catch(() => null));
-      } else {
-        setWarrantyDetail(null);
-      }
+      if (profile) setMe(profile);
+      setParts(ph?.parts ?? []);
+      setItems(tl?.items ?? []);
     } catch (e: any) {
-      Alert.alert("Could not load your home screen", e?.message ?? "Please try again.");
+      setError(e?.message || "Could not load your car.");
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
   }, []);
 
-  // A booking made on the service screen has to show here the moment the owner
-  // comes back, or Home and Owner 360 disagree again.
   useFocusEffect(
     useCallback(() => {
       load();
     }, [load])
   );
 
-  /**
-   * Some screens are still being registered by the lead. Check before jumping,
-   * so a tap lands somewhere real rather than on a navigation error.
-   */
-  const hasRoute = useCallback(
-    (name: string) => {
-      const names: string[] = [];
-      let nav: any = navigation;
-      for (let i = 0; i < 4 && nav; i += 1) {
-        try {
-          const state = nav.getState?.();
-          if (state?.routeNames) names.push(...state.routeNames);
-        } catch {
-          // A navigator that has not settled yet simply has nothing to add.
-        }
-        nav = nav.getParent?.();
-      }
-      return names.includes(name);
-    },
-    [navigation]
-  );
-
-  const go = useCallback(
-    (screen: string) => {
-      if (TAB_SCREENS.has(screen)) navigation.navigate("OwnerTabs", { screen });
-      else navigation.navigate(screen);
-    },
-    [navigation]
-  );
-
-  const openAppointment = useCallback(
-    (appointmentId: string | null | undefined) => {
-      if (appointmentId && hasRoute("Appointment")) {
-        navigation.navigate("Appointment", { appointmentId });
-        return;
-      }
-      go("Service");
-    },
-    [go, hasRoute, navigation]
-  );
-
-  const openCase = useCallback(
-    (caseId: string | null | undefined) => {
-      if (caseId && hasRoute("CaseDetail")) {
-        navigation.navigate("CaseDetail", { caseId });
-        return;
-      }
-      navigation.navigate("Cases");
-    },
-    [hasRoute, navigation]
-  );
-
+  /** The banner books the fix; the workshop confirms a slot afterwards. */
   const bookRecall = useCallback(
     async (vehicleRecallId: string) => {
       if (booking) return;
       setBooking(true);
       try {
         const result = await care.bookRecall(vehicleRecallId);
-        const minutes = result.book?.estimated_minutes;
         Alert.alert(
           "Recall fix ready to book",
           [
             result.title,
             result.book?.remedy ?? "",
-            minutes ? `About ${minutes} minutes in the workshop.` : "",
+            result.book?.estimated_minutes
+              ? `About ${result.book.estimated_minutes} minutes in the workshop.`
+              : "",
             "There is nothing to pay for this work.",
           ]
             .filter(Boolean)
             .join("\n\n"),
           [
             { text: "Later", style: "cancel" },
-            { text: "Pick a slot", onPress: () => go("Service") },
+            { text: "Pick a slot", onPress: () => navigation.navigate("Service") },
           ]
         );
-        load();
       } catch (e: any) {
-        Alert.alert("Could not start the recall booking", e?.message ?? "Please try again.");
+        Alert.alert("Could not start that", e?.message ?? "Please try again.");
       } finally {
         setBooking(false);
       }
     },
-    [booking, go, load]
+    [booking, navigation]
   );
 
-  const signOut = async () => {
-    await clearTokens();
-    navigation.replace("Login");
-  };
+  const health = useMemo(() => {
+    const total = parts.length;
+    const good = parts.filter((p) => p.status === "good").length;
+    const worst = [...parts].sort(
+      (a, b) => (b.life_used_pct ?? 0) - (a.life_used_pct ?? 0)
+    );
+    return { total, good, worst: worst.slice(0, 3), allGood: total > 0 && good === total };
+  }, [parts]);
 
   if (loading) return <Spinner />;
 
-  const firstName = profile?.full_name?.split(" ")[0] ?? "there";
-  const stageStyle = home ? STAGE_STYLE[home.stage] ?? STAGE_STYLE.routine : STAGE_STYLE.routine;
-
-  /* ── banners, in the order the server gave them ───────────────────────── */
-
-  const renderBanners = () => {
-    if (!home?.banners?.length) return null;
-    let recallDone = false;
+  if (error || !home) {
     return (
-      <View style={styles.bannerStack}>
-        {home.banners.map((banner: HomeBanner, idx: number) => {
-          if (banner.kind === "recall") {
-            // One banner covers every open campaign on the car.
-            if (recallDone) return null;
-            recallDone = true;
-            const list = home.recalls?.length
-              ? home.recalls
-              : [
-                  {
-                    id: banner.recall_id ?? "recall",
-                    recall_id: banner.recall_id ?? "",
-                    code: "",
-                    title: banner.title,
-                    description: banner.subtitle,
-                    severity: banner.severity ?? "normal",
-                    remedy: banner.subtitle,
-                    status: "open",
-                    issued_date: null,
-                    labour_hours: null,
-                  },
-                ];
-            return <RecallBanner key="recall" recalls={list} onBook={bookRecall} />;
-          }
-
-          if (banner.kind === "in_workshop") {
-            return (
-              <TouchableOpacity
-                key={`workshop-${idx}`}
-                activeOpacity={0.8}
-                onPress={() => openAppointment(home.service_due?.booked?.appointment_id)}
-                accessibilityRole="button"
-                accessibilityLabel={`${banner.title}. ${banner.action}`}
-              >
-                <Card variant="highlight" style={styles.banner}>
-                  <View style={styles.bannerRow}>
-                    <Ionicons name="construct" size={18} color={colors.teal} />
-                    <View style={{ flex: 1 }}>
-                      <Text style={styles.bannerTitle}>{banner.title}</Text>
-                      <Text style={styles.bannerSub}>{banner.subtitle}</Text>
-                    </View>
-                    <Ionicons name="chevron-forward" size={16} color={colors.teal} />
-                  </View>
-                </Card>
-              </TouchableOpacity>
-            );
-          }
-
-          return (
-            <TouchableOpacity
-              key={`complaint-${idx}`}
-              activeOpacity={0.8}
-              onPress={() => openCase(banner.case_id)}
-              accessibilityRole="button"
-              accessibilityLabel={`${banner.title}. ${banner.subtitle}. ${banner.action}`}
-            >
-              <Card variant="danger" style={styles.banner}>
-                <View style={styles.bannerRow}>
-                  <Ionicons name="alert-circle" size={18} color={colors.red} />
-                  <View style={{ flex: 1 }}>
-                    <Text style={[styles.bannerTitle, { color: colors.red }]}>{banner.title}</Text>
-                    <Text style={styles.bannerSub}>{banner.subtitle}</Text>
-                    <Text style={styles.bannerSub}>
-                      Offers stay paused until this is sorted.
-                    </Text>
-                  </View>
-                  <Ionicons name="chevron-forward" size={16} color={colors.red} />
-                </View>
-              </Card>
-            </TouchableOpacity>
-          );
-        })}
+      <View style={styles.page}>
+        <ServerBanner />
+        <View style={styles.center}>
+          <Ionicons name="cloud-offline-outline" size={32} color={colors.textFaint} />
+          <Text style={styles.errorText}>{error ?? "Could not load your car."}</Text>
+          <TouchableOpacity style={styles.retry} onPress={load}>
+            <Text style={styles.retryText}>Try again</Text>
+          </TouchableOpacity>
+        </View>
       </View>
     );
-  };
+  }
 
-  /* ── the one answer to "when is my next service?" ─────────────────────── */
+  const car = carLines(home.vehicle);
+  const due = home.service_due;
+  const booked = due?.booked ?? null;
+  const warranty = home.warranty;
+  const week = home.health_card;
 
-  const renderService = () => {
-    if (!home) return null;
-    const due = home.service_due;
-    if (!due) return null;
-    const booked = due.booked;
-
-    if (booked) {
-      return (
-        <TouchableOpacity
-          activeOpacity={0.85}
-          onPress={() => openAppointment(booked.appointment_id)}
-          accessibilityRole="button"
-          accessibilityLabel={`Service booked for ${fmtDate(booked.date)}${
-            booked.time ? ` at ${fmtTime(booked.time)}` : ""
-          }. Opens your appointment.`}
-        >
-          <Card style={styles.block}>
-            <View style={styles.blockHead}>
-              <Text style={styles.blockTitle}>Next service</Text>
-              <View style={[styles.pill, { borderColor: `${colors.teal}66` }]}>
-                <Text style={[styles.pillText, { color: colors.teal }]}>Booked</Text>
-              </View>
-            </View>
-
-            <Text style={styles.bigLine}>
-              {fmtDate(booked.date)}
-              {booked.time ? ` at ${fmtTime(booked.time)}` : ""}
+  return (
+    <View style={styles.page}>
+      <ServerBanner />
+      <ScrollView
+        contentContainerStyle={styles.scroll}
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={() => {
+              setRefreshing(true);
+              load();
+            }}
+            tintColor={colors.teal}
+          />
+        }
+      >
+        {/* ------------------------------------------------- who you are */}
+        <View style={styles.header}>
+          <View style={styles.avatar}>
+            <Text style={styles.avatarText}>{initials(me?.full_name)}</Text>
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.hello} numberOfLines={1}>
+              {greeting()}, {(me?.full_name || "there").split(" ")[0]}
             </Text>
-            <Text style={styles.subLine}>
-              {fmtLabel(booked.service_type)} ·{" "}
-              {fmtRelative(booked.date, new Date(`${home.today}T00:00:00`))}
-              {booked.status === "pending" ? " · waiting to be confirmed" : ""}
+            <Text style={styles.tier}>
+              {home.loyalty?.tier ? `${titleCase(home.loyalty.tier)} member` : "Member"} ·{" "}
+              {home.loyalty?.points ?? 0} pts
             </Text>
-
-            {booked.leave_by_time ? (
-              <Text style={styles.subLine}>
-                Leave by {fmtTime(booked.leave_by_time)}
-                {booked.drive_minutes ? ` — about ${booked.drive_minutes} minutes away` : ""}
-              </Text>
+          </View>
+          <TouchableOpacity
+            style={styles.bell}
+            accessibilityLabel="Notifications"
+            onPress={() => navigation.navigate("Cases")}
+          >
+            <Ionicons name="notifications-outline" size={19} color={colors.text} />
+            {home.recalls?.length || home.open_complaint ? (
+              <View style={styles.bellDot} />
             ) : null}
-            {booked.pickup_drop ? (
-              <Text style={styles.subLine}>Pick-up and drop is included.</Text>
-            ) : null}
-
-            <View style={styles.cardFoot}>
-              <WhyChip ruleIds={due.rule_ids} plain={due.plain} />
-              <View style={styles.footLink}>
-                <Text style={styles.link}>See the visit</Text>
-                <Ionicons name="chevron-forward" size={14} color={colors.teal} />
-              </View>
-            </View>
-          </Card>
-        </TouchableOpacity>
-      );
-    }
-
-    const limitLine =
-      due.limit === "distance"
-        ? "Distance comes first at the rate you drive."
-        : "Time comes first — a year since your last service.";
-
-    return (
-      <Card style={styles.block}>
-        <View style={styles.blockHead}>
-          <Text style={styles.blockTitle}>Next service</Text>
-          {due.overdue ? (
-            <View style={[styles.pill, { borderColor: `${colors.red}66` }]}>
-              <Text style={[styles.pillText, { color: colors.red }]}>Overdue</Text>
-            </View>
-          ) : (
-            <View style={[styles.pill, { borderColor: colors.cardBorder }]}>
-              <Text style={[styles.pillText, { color: colors.textMuted }]}>Estimated</Text>
-            </View>
-          )}
-        </View>
-
-        <Text style={styles.bigLine}>{fmtRange(due.due_from, due.due_to)}</Text>
-        <Text style={styles.subLine}>
-          or at {fmtKm(due.due_km)}, whichever comes first
-        </Text>
-        <Text style={styles.subLine}>{limitLine}</Text>
-        <Text style={styles.subLine}>
-          You are on {fmtKm(due.odometer_km)} today
-          {due.overdue
-            ? ` — about ${fmtKm(Math.abs(due.km_remaining))} past the interval.`
-            : ` — about ${fmtKm(due.km_remaining)} to go.`}
-        </Text>
-
-        <View style={styles.cardFoot}>
-          <WhyChip ruleIds={due.rule_ids} plain={due.plain} />
-          <TouchableOpacity
-            onPress={() => go("Service")}
-            style={styles.footLink}
-            accessibilityRole="button"
-            accessibilityLabel="Book your next service"
-          >
-            <Text style={styles.link}>Book a slot</Text>
-            <Ionicons name="chevron-forward" size={14} color={colors.teal} />
-          </TouchableOpacity>
-        </View>
-      </Card>
-    );
-  };
-
-  /* ── what each stage leads with ───────────────────────────────────────── */
-
-  const renderLead = () => {
-    if (!home) return null;
-
-    if (home.stage === "in_workshop") {
-      const booked = home.service_due?.booked;
-      return (
-        <Card variant="highlight" style={styles.block}>
-          <View style={styles.blockHead}>
-            <Text style={styles.blockTitle}>Your car is with us</Text>
-            <View style={[styles.pill, { borderColor: `${colors.teal}66` }]}>
-              <Text style={[styles.pillText, { color: colors.teal }]}>In the workshop</Text>
-            </View>
-          </View>
-          <Text style={styles.leadBody}>
-            While your car is in, we hold every offer and tip back and send status
-            updates only.
-          </Text>
-          {booked ? (
-            <Text style={styles.subLine}>
-              Booked in on {fmtDate(booked.date)}
-              {booked.time ? ` at ${fmtTime(booked.time)}` : ""} for{" "}
-              {fmtLabel(booked.service_type).toLowerCase()}.
-            </Text>
-          ) : null}
-          <TouchableOpacity
-            onPress={() => openAppointment(booked?.appointment_id)}
-            style={styles.leadAction}
-            accessibilityRole="button"
-            accessibilityLabel="See the live job on your car"
-          >
-            <Ionicons name="pulse-outline" size={15} color={colors.teal} />
-            <Text style={styles.link}>See the live job</Text>
-          </TouchableOpacity>
-        </Card>
-      );
-    }
-
-    if (home.stage === "new_owner") {
-      const rows = [
-        {
-          icon: "folder-open-outline",
-          title: "Fill your glovebox",
-          body: "Insurance, PUC and the invoice, kept in one place and read for their dates.",
-          screen: "Documents",
-        },
-        {
-          icon: "book-outline",
-          title: "Get to know your car",
-          body: "The features on your variant, and how to use them.",
-          screen: "VehicleProfile",
-        },
-        {
-          icon: "calendar-outline",
-          title: "Set up your first service",
-          body: `We have it down for ${fmtRange(
-            home.service_due?.due_from,
-            home.service_due?.due_to
-          )}. Pick a slot when it suits you.`,
-          screen: "Service",
-        },
-      ];
-      return (
-        <Card style={styles.block}>
-          <Text style={styles.blockTitle}>Start here</Text>
-          <Text style={styles.leadBody}>
-            Three things, and your car looks after itself from then on.
-          </Text>
-          <View style={styles.leadRows}>
-            {rows.map((row) => (
-              <TouchableOpacity
-                key={row.screen}
-                style={styles.leadRow}
-                activeOpacity={0.75}
-                onPress={() => go(row.screen)}
-                accessibilityRole="button"
-                accessibilityLabel={`${row.title}. ${row.body}`}
-              >
-                <Ionicons name={row.icon as any} size={18} color={colors.blue} />
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.leadRowTitle}>{row.title}</Text>
-                  <Text style={styles.leadRowBody}>{row.body}</Text>
-                </View>
-                <Ionicons name="chevron-forward" size={15} color={colors.textFaint} />
-              </TouchableOpacity>
-            ))}
-          </View>
-        </Card>
-      );
-    }
-
-    if (home.stage === "warranty_ending") {
-      const w = home.warranty;
-      const stops = (warrantyDetail?.not_covered ?? w?.not_covered ?? []).slice(0, 4);
-      return (
-        <Card style={[styles.block, { borderColor: `${colors.amber}40` }]}>
-          <View style={styles.blockHead}>
-            <Text style={styles.blockTitle}>What stops being covered</Text>
-            <View style={[styles.pill, { borderColor: `${colors.amber}66` }]}>
-              <Text style={[styles.pillText, { color: colors.amber }]}>Ending</Text>
-            </View>
-          </View>
-
-          <Text style={styles.bigLine}>
-            {w?.expiry_date ? fmtDate(w.expiry_date) : fmtKm(w?.distance_limit_km)}
-          </Text>
-          <Text style={styles.subLine}>
-            {w?.distance_limit_km ? `or at ${fmtKm(w.distance_limit_km)}, ` : ""}
-            whichever comes first
-            {w?.limited_by
-              ? ` — ${w.limited_by === "distance" ? "distance" : "time"} comes first for you.`
-              : "."}
-          </Text>
-          {w?.km_remaining != null ? (
-            <Text style={styles.subLine}>
-              About {fmtKm(w.km_remaining)} of cover left.
-            </Text>
-          ) : null}
-
-          {stops.length > 0 ? (
-            <View style={styles.leadRows}>
-              {stops.map((line) => (
-                <View key={line} style={styles.stopRow} accessibilityRole="text">
-                  <Ionicons name="close-circle-outline" size={14} color={colors.amber} />
-                  <Text style={styles.leadRowBody}>{line}</Text>
-                </View>
-              ))}
-            </View>
-          ) : (
-            <Text style={styles.leadBody}>
-              See exactly what is covered today, and what you would pay for after the
-              end date.
-            </Text>
-          )}
-
-          <TouchableOpacity
-            onPress={() => go("Warranty")}
-            style={styles.leadAction}
-            accessibilityRole="button"
-            accessibilityLabel="Open your warranty, with what is covered and what is not"
-          >
-            <Ionicons name="shield-checkmark-outline" size={15} color={colors.teal} />
-            <Text style={styles.link}>See your warranty</Text>
-          </TouchableOpacity>
-        </Card>
-      );
-    }
-
-    if (home.stage === "out_of_warranty") {
-      const plans = (warrantyDetail?.plans ?? home.warranty?.plans ?? []).slice(0, 3);
-      return (
-        <Card style={[styles.block, { borderColor: `${colors.orange}40` }]}>
-          <Text style={styles.blockTitle}>Value packages</Text>
-          <Text style={styles.leadBody}>
-            Cover has ended, so work is payable now. These packages hold the price of
-            the usual jobs, and every quote you see is a range before anyone starts.
-          </Text>
-
-          {plans.length > 0 ? (
-            <View style={styles.leadRows}>
-              {plans.map((plan) => (
-                <TouchableOpacity
-                  key={plan.name}
-                  style={styles.leadRow}
-                  activeOpacity={0.75}
-                  onPress={() => go("Warranty")}
-                  accessibilityRole="button"
-                  accessibilityLabel={`${plan.name}. ${plan.detail}. From ${fmtRupees(
-                    plan.price_from
-                  )}`}
-                >
-                  <Ionicons name="pricetag-outline" size={18} color={colors.orange} />
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.leadRowTitle}>{plan.name}</Text>
-                    <Text style={styles.leadRowBody}>{plan.detail}</Text>
-                  </View>
-                  <Text style={styles.priceText}>from {fmtRupees(plan.price_from)}</Text>
-                </TouchableOpacity>
-              ))}
-            </View>
-          ) : null}
-
-          <View style={styles.leadActions}>
-            <TouchableOpacity
-              onPress={() => go("Warranty")}
-              style={styles.leadAction}
-              accessibilityRole="button"
-              accessibilityLabel="See the value packages on offer"
-            >
-              <Ionicons name="shield-outline" size={15} color={colors.teal} />
-              <Text style={styles.link}>See the packages</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              onPress={() => go("Service")}
-              style={styles.leadAction}
-              accessibilityRole="button"
-              accessibilityLabel="Get an estimate for your next service"
-            >
-              <Ionicons name="calculator-outline" size={15} color={colors.teal} />
-              <Text style={styles.link}>Get an estimate</Text>
-            </TouchableOpacity>
-          </View>
-        </Card>
-      );
-    }
-
-    if (home.stage === "replacement_window") {
-      return (
-        <Card style={[styles.block, { borderColor: `${colors.purple}40` }]}>
-          <View style={styles.blockHead}>
-            <Text style={styles.blockTitle}>Thinking about the next car</Text>
-            <View style={[styles.pill, { borderColor: `${colors.purple}66` }]}>
-              <Text style={[styles.pillText, { color: colors.purple }]}>Upgrade window</Text>
-            </View>
-          </View>
-          <Text style={styles.leadBody}>
-            Your car is at the age where trading it in usually works out well. We show
-            the valuation as a range, with what is left on the loan taken off.
-          </Text>
-          <TouchableOpacity
-            onPress={() => navigation.navigate("TradeIn")}
-            style={styles.leadAction}
-            accessibilityRole="button"
-            accessibilityLabel="See what your car is worth and what you would have left over"
-          >
-            <Ionicons name="trending-up-outline" size={15} color={colors.teal} />
-            <Text style={styles.link}>See your trade-in value</Text>
-          </TouchableOpacity>
-          <Text style={styles.footnote}>
-            Nothing is committed here, and you can tell us later if the timing is wrong.
-          </Text>
-        </Card>
-      );
-    }
-
-    return null;
-  };
-
-  /* ── weekly health card, or the reason it is absent ───────────────────── */
-
-  const renderHealth = () => {
-    if (!home) return null;
-    const hc = home.health_card;
-
-    if (!hc) {
-      if (!home.health_card_hidden_reason) return null;
-      return (
-        <Card style={styles.block}>
-          <View style={styles.blockHead}>
-            <Text style={styles.blockTitle}>This week</Text>
-          </View>
-          <Text style={styles.leadBody}>{home.health_card_hidden_reason}</Text>
-          <TouchableOpacity
-            onPress={() => go("Preferences")}
-            style={styles.leadAction}
-            accessibilityRole="button"
-            accessibilityLabel="Open preferences to turn driving insights back on"
-          >
-            <Ionicons name="options-outline" size={15} color={colors.teal} />
-            <Text style={styles.link}>Change this in Preferences</Text>
-          </TouchableOpacity>
-        </Card>
-      );
-    }
-
-    return (
-      <Card style={styles.block}>
-        <View style={styles.blockHead}>
-          <Text style={styles.blockTitle}>This week</Text>
-          <TouchableOpacity
-            onPress={() => navigation.navigate("VehicleProfile")}
-            accessibilityRole="button"
-            accessibilityLabel="Open car health"
-          >
-            <Text style={styles.link}>Car health</Text>
           </TouchableOpacity>
         </View>
 
-        <View style={styles.statRow}>
-          <View style={styles.stat} accessibilityRole="text" accessibilityLabel={`${fmtKm(hc.km_this_week)} driven this week`}>
-            <Text style={styles.statValue}>{fmtKm(hc.km_this_week)}</Text>
-            <Text style={styles.statLabel}>this week</Text>
-          </View>
-          <View
-            style={styles.stat}
-            accessibilityRole="text"
-            accessibilityLabel={`${fmtPercent(hc.road_mix.highway_pct / 100)} of it on the highway`}
-          >
-            <Text style={styles.statValue}>{fmtPercent(hc.road_mix.highway_pct / 100)}</Text>
-            <Text style={styles.statLabel}>highway</Text>
-          </View>
-          <View
-            style={styles.stat}
-            accessibilityRole="text"
-            accessibilityLabel={`Traffic: ${hc.traffic}`}
-          >
-            <Text style={styles.statValue}>{fmtLabel(hc.traffic)}</Text>
-            <Text style={styles.statLabel}>traffic</Text>
-          </View>
-        </View>
-
-        <Text style={styles.headline}>{hc.headline}</Text>
-
-        {hc.needs_attention.length > 0 ? (
-          <View style={styles.chipRow}>
-            {hc.needs_attention.map((p) => (
-              <TouchableOpacity
-                key={p.part}
-                activeOpacity={0.75}
-                onPress={() => navigation.navigate("VehicleProfile")}
-                style={[
-                  styles.chip,
-                  { borderColor: p.status === "due" ? `${colors.red}55` : `${colors.amber}55` },
-                ]}
-                accessibilityRole="button"
-                accessibilityLabel={`${p.label}: ${fmtLabel(p.status)}, ${Math.round(
-                  p.life_used_pct
-                )} percent of its life used. Opens car health.`}
-              >
-                <View
-                  style={[
-                    styles.chipDot,
-                    { backgroundColor: p.status === "due" ? colors.red : colors.amber },
-                  ]}
-                />
-                <Text style={styles.chipText}>{p.label}</Text>
-              </TouchableOpacity>
-            ))}
-          </View>
+        {/* a safety recall still comes before the car itself */}
+        {home.recalls?.length ? (
+          <RecallBanner recalls={home.recalls} onBook={bookRecall} />
         ) : null}
 
-        <Text style={styles.footnote}>
-          {hc.source === "trips"
-            ? `From ${hc.trips_counted} ${hc.trips_counted === 1 ? "trip" : "trips"} logged this week.`
-            : "Estimated from the pace you usually drive, not from logged trips."}
-        </Text>
-      </Card>
-    );
-  };
-
-  /* ── the season banner, which used to be buried in Insights ───────────── */
-
-  const renderSeason = () => {
-    const banner = home?.season_banner;
-    if (!banner) return null;
-    const tips = banner.tips.slice(0, 3);
-    return (
-      <Card style={[styles.block, { borderColor: `${colors.blue}33` }]}>
-        <View style={styles.blockHead}>
-          <View style={styles.seasonHead}>
-            <Ionicons name="partly-sunny-outline" size={18} color={colors.blue} />
-            <Text style={styles.blockTitle}>{banner.label}</Text>
+        {/* ----------------------------------------------------- the car */}
+        <View style={styles.carCard}>
+          <View style={styles.carTop}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.carName} numberOfLines={1}>
+                {car.name}
+              </Text>
+              <Text style={styles.carDetail} numberOfLines={1}>
+                {car.detail}
+              </Text>
+            </View>
+            <View style={styles.liveBadge}>
+              <View style={styles.liveDot} />
+              <Text style={styles.liveText}>LIVE</Text>
+            </View>
           </View>
-          <WhyChip
-            plain={[
-              banner.headline,
-              `These tips follow the ${banner.label.toLowerCase()} where you are.`,
-              `Source: ${banner.source}.`,
-            ]}
-            compact
+
+          <CarMap
+            parts={parts}
+            paint={home.vehicle?.color}
+            selected={picked}
+            onSelect={setPicked}
+          />
+
+          <View style={styles.carBottom}>
+            <View
+              style={[
+                styles.statusPill,
+                { backgroundColor: health.allGood ? colors.greenLight : colors.amberLight },
+              ]}
+            >
+              <Ionicons
+                name={health.allGood ? "checkmark-circle" : "alert-circle"}
+                size={14}
+                color={health.allGood ? colors.green : colors.amber}
+              />
+              <Text
+                style={[
+                  styles.statusPillText,
+                  { color: health.allGood ? colors.green : colors.amber },
+                ]}
+              >
+                {health.total === 0
+                  ? "No readings yet"
+                  : health.allGood
+                  ? `All ${health.total} parts good`
+                  : `${health.total - health.good} of ${health.total} need a look`}
+              </Text>
+            </View>
+            <TouchableOpacity
+              style={styles.reportBtn}
+              onPress={() => navigation.navigate("VehicleProfile")}
+            >
+              <Text style={styles.reportBtnText}>Open full report</Text>
+              <Ionicons name="arrow-forward" size={15} color="#fff" />
+            </TouchableOpacity>
+          </View>
+        </View>
+
+        {/* --------------------------------------------- the three numbers */}
+        <View style={styles.tileRow}>
+          <Stat
+            icon="speedometer-outline"
+            label="Odometer"
+            value={fmtKm(due?.odometer_km ?? home.vehicle?.odometer_km ?? 0)}
+            foot="estimated today"
+          />
+          <Stat
+            icon="shield-checkmark-outline"
+            label="Warranty"
+            value={
+              warranty?.effective_days_remaining != null
+                ? `${warranty.effective_days_remaining}`
+                : "—"
+            }
+            unit={warranty?.effective_days_remaining != null ? "days" : undefined}
+            foot={
+              warranty?.expiry_date ? `ends ${fmtDate(warranty.expiry_date)}` : "no cover on file"
+            }
+          />
+          <Stat
+            icon="trending-up-outline"
+            label="Daily run"
+            value={due?.daily_km != null ? `${Math.round(due.daily_km)}` : "—"}
+            unit="km/day"
+            foot="your own driving"
           />
         </View>
 
-        <Text style={styles.leadBody}>{banner.headline}</Text>
-
-        <View style={styles.leadRows}>
-          {tips.map((tip) => (
-            <View
-              key={tip.title}
-              style={styles.stopRow}
-              accessibilityRole="text"
-              accessibilityLabel={`${tip.title}. ${tip.body}`}
-            >
-              <Ionicons name="ellipse" size={6} color={colors.blue} style={styles.tipDot} />
-              <View style={{ flex: 1 }}>
-                <Text style={styles.leadRowTitle}>{tip.title}</Text>
-                <Text style={styles.leadRowBody}>{tip.body}</Text>
+        {/* ------------------------------------------------- the next visit */}
+        {booked ? (
+          <TouchableOpacity
+            style={styles.card}
+            activeOpacity={0.9}
+            onPress={() =>
+              navigation.navigate("Appointment", { appointmentId: booked.appointment_id })
+            }
+          >
+            <View style={styles.rowBetween}>
+              <View style={styles.inline}>
+                <Ionicons name="checkmark-circle" size={17} color={colors.green} />
+                <Text style={styles.cardTitle}>Visit booked</Text>
               </View>
-            </View>
-          ))}
-        </View>
-      </Card>
-    );
-  };
-
-  /* ── renewals and loyalty ─────────────────────────────────────────────── */
-
-  const renderRenewals = () => {
-    if (!home?.renewals?.length) return null;
-    return (
-      <TouchableOpacity
-        activeOpacity={0.85}
-        onPress={() => navigation.navigate("Documents")}
-        accessibilityRole="button"
-        accessibilityLabel={`${home.renewals.length} renewals coming up. Opens your documents.`}
-      >
-        <Card style={styles.block}>
-          <View style={styles.blockHead}>
-            <Text style={styles.blockTitle}>Renewals coming up</Text>
-            <Ionicons name="chevron-forward" size={16} color={colors.textFaint} />
-          </View>
-          {home.renewals.map((r: Renewal) => (
-            <View key={r.id} style={styles.docRow}>
-              <Ionicons name="document-text-outline" size={15} color={colors.purple} />
-              <View style={{ flex: 1 }}>
-                <Text style={styles.docName}>{r.label}</Text>
-                <Text style={styles.docSub}>
-                  {r.status === "expired" ? "Expired " : "Expires "}
-                  {fmtDate(r.expires_at)}
-                  {r.verified ? "" : " · not confirmed yet"}
+              <View style={styles.softPill}>
+                <Text style={styles.softPillText}>
+                  {booked.service_type ? booked.service_type.replace(/_/g, " ") : "service"}
                 </Text>
               </View>
-              <Text style={[styles.docDays, { color: RENEWAL_TONE[r.status] ?? colors.amber }]}>
-                {r.days_to_expiry < 0
-                  ? `${Math.abs(r.days_to_expiry)} days ago`
-                  : `${r.days_to_expiry} days`}
-              </Text>
             </View>
-          ))}
-        </Card>
-      </TouchableOpacity>
-    );
-  };
-
-  const renderLoyalty = () => {
-    if (!home?.loyalty) return null;
-    return (
-      <TouchableOpacity
-        activeOpacity={0.85}
-        onPress={() => go("Loyalty")}
-        accessibilityRole="button"
-        accessibilityLabel={`${fmtLabel(home.loyalty.tier)} tier with ${home.loyalty.points} points. Opens loyalty.`}
-      >
-        <Card style={styles.block}>
-          <View style={styles.loyaltyRow}>
-            <Ionicons name="gift" size={18} color={colors.yellow} />
-            <Text style={styles.loyaltyText}>
-              {fmtLabel(home.loyalty.tier)} tier ·{" "}
-              {home.loyalty.points.toLocaleString("en-IN")} points
+            <Text style={styles.bigWhen}>
+              {fmtDate(booked.date)} · {fmtTime(booked.time)}
             </Text>
-            <Ionicons name="chevron-forward" size={16} color={colors.textFaint} />
-          </View>
-        </Card>
-      </TouchableOpacity>
-    );
-  };
-
-  const BLOCKS: Record<Block, () => React.ReactNode> = {
-    lead: renderLead,
-    service: renderService,
-    health: renderHealth,
-    season: renderSeason,
-    renewals: renderRenewals,
-    loyalty: renderLoyalty,
-  };
-
-  const order = home ? STAGE_ORDER[home.stage] ?? STAGE_ORDER.routine : [];
-
-  return (
-    <ScrollView
-      style={styles.screen}
-      contentContainerStyle={styles.content}
-      refreshControl={
-        <RefreshControl
-          refreshing={refreshing}
-          onRefresh={() => {
-            setRefreshing(true);
-            load();
-          }}
-          tintColor={colors.teal}
-        />
-      }
-    >
-      <View style={styles.topBar}>
-        <Text style={styles.logo} accessibilityRole="header">
-          <Text style={{ color: colors.teal }}>ORK</Text>ION
-        </Text>
-        <View style={styles.topRight}>
-          <Text style={styles.greetText}>Hello, {firstName}</Text>
-          <TouchableOpacity
-            onPress={signOut}
-            accessibilityRole="button"
-            accessibilityLabel="Sign out"
-          >
-            <Text style={styles.signOut}>Sign out</Text>
+            {booked.leave_by_time ? (
+              <View style={styles.leaveBox}>
+                <Ionicons name="navigate" size={16} color={colors.blue} />
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.leaveLabel}>Leave by</Text>
+                  <Text style={styles.leaveValue}>
+                    {fmtTime(booked.leave_by_time)}
+                    {booked.drive_minutes != null ? ` · ${booked.drive_minutes} min drive` : ""}
+                  </Text>
+                </View>
+                <Ionicons name="chevron-forward" size={16} color={colors.textFaint} />
+              </View>
+            ) : null}
           </TouchableOpacity>
-        </View>
-      </View>
+        ) : (
+          <TouchableOpacity
+            style={styles.card}
+            activeOpacity={0.9}
+            onPress={() => navigation.navigate("Service")}
+          >
+            <View style={styles.inline}>
+              <Ionicons name="construct-outline" size={17} color={colors.blue} />
+              <Text style={styles.cardTitle}>Next service</Text>
+            </View>
+            <Text style={styles.bigWhen}>{due?.headline ?? "Not due yet"}</Text>
+            <Text style={styles.cardBody}>
+              {due?.plain?.[0] ?? "We will tell you when it is close."}
+            </Text>
+            <View style={styles.cta}>
+              <Text style={styles.ctaText}>Book a visit</Text>
+              <Ionicons name="arrow-forward" size={15} color="#fff" />
+            </View>
+          </TouchableOpacity>
+        )}
 
-      {renderBanners()}
+        {/* ----------------------------------------------- what the sky says */}
+        {home.season_banner ? (
+          <TouchableOpacity
+            style={[styles.card, styles.seasonCard]}
+            activeOpacity={0.9}
+            onPress={() => navigation.navigate("Insights")}
+          >
+            <View style={styles.inline}>
+              <Ionicons name="snow-outline" size={18} color={colors.blue} />
+              <Text style={styles.cardTitle}>{home.season_banner.label}</Text>
+            </View>
+            <Text style={styles.cardBody}>{home.season_banner.headline}</Text>
+            {home.season_banner.tips?.[0] ? (
+              <Text style={styles.seasonTip}>· {home.season_banner.tips[0].title}</Text>
+            ) : null}
+          </TouchableOpacity>
+        ) : null}
 
-      {home ? (
-        <Card style={[styles.stageCard, { borderColor: `${stageStyle.color}40` }]}>
-          <View style={styles.stageHead}>
-            <Ionicons name={stageStyle.icon as any} size={22} color={stageStyle.color} />
-            <View style={{ flex: 1 }}>
-              <Text
-                style={[styles.stageTitle, { color: stageStyle.color }]}
-                accessibilityRole="header"
+        {/* ---------------------------------------------------- this week */}
+        {week ? (
+          <View style={styles.card}>
+            <View style={styles.rowBetween}>
+              <View style={styles.inline}>
+                <Ionicons name="pulse-outline" size={17} color={colors.teal} />
+                <Text style={styles.cardTitle}>This week</Text>
+              </View>
+              <Text style={styles.tinyMuted}>
+                {week.source === "trips"
+                  ? `${week.trips_counted} drives`
+                  : "estimated from your usual driving"}
+              </Text>
+            </View>
+
+            <Text style={styles.bigNumber}>
+              {Math.round(week.km_this_week)}
+              <Text style={styles.bigUnit}> km</Text>
+            </Text>
+
+            {/* The mix is measured as two shares, so it is drawn as two shares
+                rather than as seven invented daily bars. */}
+            <View style={styles.mixBar}>
+              <View
+                style={{
+                  flex: Math.max(week.road_mix?.highway_pct ?? 0, 1),
+                  backgroundColor: colors.blue,
+                }}
+              />
+              <View
+                style={{
+                  flex: Math.max(week.road_mix?.city_pct ?? 0, 1),
+                  backgroundColor: colors.teal,
+                }}
+              />
+            </View>
+            <View style={styles.mixKeys}>
+              <Text style={styles.tinyMuted}>
+                <Text style={{ color: colors.blue }}>●</Text> Highway{" "}
+                {week.road_mix?.highway_pct ?? 0}%
+              </Text>
+              <Text style={styles.tinyMuted}>
+                <Text style={{ color: colors.teal }}>●</Text> City {week.road_mix?.city_pct ?? 0}%
+              </Text>
+            </View>
+
+            <View style={styles.miniRow}>
+              <Mini label="Traffic" value={week.traffic ?? "—"} />
+              <Mini label="Rough roads" value={`${week.rough_road_pct ?? 0}%`} />
+              <Mini
+                label="Needs a look"
+                value={String(week.needs_attention?.length ?? 0)}
+                tone={week.needs_attention?.length ? colors.red : colors.green}
+              />
+            </View>
+
+            <View style={styles.noteRow}>
+              <Ionicons
+                name={week.needs_attention?.length ? "alert-circle" : "checkmark-circle"}
+                size={15}
+                color={week.needs_attention?.length ? colors.amber : colors.green}
+              />
+              <Text style={styles.noteText}>
+                {week.needs_attention?.length ? week.headline : "Nothing needs attention"}
+              </Text>
+            </View>
+          </View>
+        ) : home.health_card_hidden_reason ? (
+          <TouchableOpacity
+            style={styles.card}
+            activeOpacity={0.9}
+            onPress={() => navigation.navigate("Preferences")}
+          >
+            <View style={styles.inline}>
+              <Ionicons name="eye-off-outline" size={17} color={colors.textMuted} />
+              <Text style={styles.cardTitle}>Your week is switched off</Text>
+            </View>
+            <Text style={styles.cardBody}>{home.health_card_hidden_reason}</Text>
+          </TouchableOpacity>
+        ) : null}
+
+        {/* ---------------------------------------------------- car health */}
+        {parts.length ? (
+          <View style={styles.card}>
+            <View style={styles.rowBetween}>
+              <View style={styles.inline}>
+                <Ionicons name="heart-outline" size={17} color={colors.teal} />
+                <View>
+                  <Text style={styles.cardTitle}>Car health</Text>
+                  <Text style={styles.tinyMuted}>
+                    {health.good} of {health.total} parts good
+                  </Text>
+                </View>
+              </View>
+              <TouchableOpacity
+                style={styles.inline}
+                onPress={() => navigation.navigate("VehicleProfile")}
               >
-                {home.stage_title}
-              </Text>
-              <Text style={styles.stageSub}>{home.stage_subtitle}</Text>
+                <Text style={styles.linkText}>Report</Text>
+                <Ionicons name="chevron-forward" size={15} color={colors.teal} />
+              </TouchableOpacity>
             </View>
+
+            {health.worst.map((p) => {
+              const tone = statusColor[p.status] ?? statusColor.good;
+              const used = Math.max(0, Math.min(100, Math.round(p.life_used_pct ?? 0)));
+              return (
+                <TouchableOpacity
+                  key={p.key}
+                  style={styles.barRow}
+                  activeOpacity={0.8}
+                  onPress={() => setPicked(p.key)}
+                >
+                  <View style={styles.rowBetween}>
+                    <Text style={styles.barLabel}>{p.label}</Text>
+                    <Text style={[styles.barPct, { color: tone.fg }]}>{used}% used</Text>
+                  </View>
+                  <View style={styles.barTrack}>
+                    <View
+                      style={[styles.barFill, { width: `${used}%`, backgroundColor: tone.fg }]}
+                    />
+                  </View>
+                </TouchableOpacity>
+              );
+            })}
           </View>
+        ) : null}
 
-          <TouchableOpacity
-            style={styles.vehicleStrip}
-            onPress={() => navigation.navigate("VehicleProfile")}
-            activeOpacity={0.75}
-            accessibilityRole="button"
-            accessibilityLabel={`${home.vehicle.make} ${home.vehicle.model} ${home.vehicle.year}, ${fmtKm(
-              home.vehicle.odometer_km
-            )}. Opens your car.`}
-          >
-            <Ionicons name="car-sport" size={18} color={colors.textMuted} />
-            <View style={{ flex: 1 }}>
-              <Text style={styles.vehicleName}>
-                {home.vehicle.make} {home.vehicle.model} {home.vehicle.year}
-              </Text>
-              <Text style={styles.vehicleSub}>
-                {home.vehicle.reg_number ? `${home.vehicle.reg_number} · ` : ""}
-                {fmtKm(home.vehicle.odometer_km)}
-              </Text>
+        {/* ------------------------------------------------ next 12 months */}
+        {items.length ? (
+          <View style={styles.card}>
+            <View style={styles.rowBetween}>
+              <View style={styles.inline}>
+                <Ionicons name="calendar-outline" size={17} color={colors.purple} />
+                <View>
+                  <Text style={styles.cardTitle}>Your next 12 months</Text>
+                  <Text style={styles.tinyMuted}>The same plan your advisor sees</Text>
+                </View>
+              </View>
+              <TouchableOpacity onPress={() => navigation.navigate("Timeline")}>
+                <Ionicons name="chevron-forward" size={17} color={colors.textFaint} />
+              </TouchableOpacity>
             </View>
-            <Ionicons name="chevron-forward" size={16} color={colors.textFaint} />
-          </TouchableOpacity>
-        </Card>
-      ) : null}
 
-      {order.map((key) => (
-        <React.Fragment key={key}>{BLOCKS[key]()}</React.Fragment>
-      ))}
+            {items.slice(0, 4).map((item, i) => {
+              const when = stamp(item);
+              return (
+                <TouchableOpacity
+                  key={item.id ?? `${item.kind}-${i}`}
+                  style={[styles.planRow, i === 0 && { borderTopWidth: 0 }]}
+                  activeOpacity={0.8}
+                  onPress={() => navigation.navigate("Timeline")}
+                >
+                  <View style={styles.stamp}>
+                    <Text style={styles.stampTop}>{when.top}</Text>
+                    <Text style={styles.stampBottom}>{when.bottom}</Text>
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.planTitle} numberOfLines={1}>
+                      {item.title}
+                    </Text>
+                    <Text style={styles.tinyMuted} numberOfLines={1}>
+                      {item.subtitle || item.reason}
+                    </Text>
+                  </View>
+                  <View
+                    style={[
+                      styles.softPill,
+                      item.status === "booked" && { backgroundColor: colors.greenLight },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.softPillText,
+                        item.status === "booked" && { color: colors.green },
+                      ]}
+                    >
+                      {item.status === "booked" ? "Booked" : "Planned"}
+                    </Text>
+                  </View>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        ) : null}
 
-      <TouchableOpacity
-        style={styles.timelineLink}
-        activeOpacity={0.85}
-        onPress={() => navigation.navigate("Timeline")}
-        accessibilityRole="button"
-        accessibilityLabel="Open your next twelve months as one plan"
-      >
-        <Ionicons name="calendar-outline" size={16} color={colors.teal} />
-        <Text style={styles.timelineText}>Your next 12 months, in one plan</Text>
-        <Ionicons name="chevron-forward" size={15} color={colors.teal} />
-      </TouchableOpacity>
-
-      <Text style={styles.sectionTitle}>Everything else</Text>
-      <View style={styles.grid}>
-        {TILES.map((tile) => (
-          <TouchableOpacity
-            key={tile.screen}
-            style={styles.tile}
-            onPress={() => go(tile.screen)}
-            activeOpacity={0.7}
-            accessibilityRole="button"
-            accessibilityLabel={tile.label}
-          >
-            <Ionicons name={tile.icon as any} size={24} color={tile.color} />
-            <Text style={styles.tileLabel}>{tile.label}</Text>
-          </TouchableOpacity>
-        ))}
-      </View>
-
-      <Text style={styles.footnote}>
-        Dates shown as a range are estimates from the way you drive, and they move as
-        your driving does.
-      </Text>
-    </ScrollView>
+        <View style={{ height: spacing.xl }} />
+      </ScrollView>
+    </View>
   );
 }
 
+/* ------------------------------------------------------------ small parts */
+
+function Stat({
+  icon,
+  label,
+  value,
+  unit,
+  foot,
+}: {
+  icon: any;
+  label: string;
+  value: string;
+  unit?: string;
+  foot: string;
+}) {
+  return (
+    <View style={styles.tile}>
+      <View style={styles.inline}>
+        <Ionicons name={icon} size={13} color={colors.textMuted} />
+        <Text style={styles.tileLabel}>{label}</Text>
+      </View>
+      <Text style={styles.tileValue} numberOfLines={1}>
+        {value}
+        {unit ? <Text style={styles.tileUnit}> {unit}</Text> : null}
+      </Text>
+      <Text style={styles.tileFoot} numberOfLines={1}>
+        {foot}
+      </Text>
+    </View>
+  );
+}
+
+function Mini({ label, value, tone }: { label: string; value: string; tone?: string }) {
+  return (
+    <View style={styles.mini}>
+      <Text style={styles.tinyMuted}>{label}</Text>
+      <Text style={[styles.miniValue, tone ? { color: tone } : null]} numberOfLines={1}>
+        {value}
+      </Text>
+    </View>
+  );
+}
+
+/* ------------------------------------------------------------------ styles */
+
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.midnight },
-  content: { paddingBottom: 40 },
-
-  topBar: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    padding: spacing.md,
-    paddingTop: 56,
-    backgroundColor: colors.navBg,
-    borderBottomWidth: 1,
-    borderBottomColor: "rgba(255,255,255,0.05)",
-  },
-  logo: { fontSize: 22, fontWeight: "800", color: colors.text },
-  topRight: { flexDirection: "row", alignItems: "center", gap: 10 },
-  greetText: { color: colors.textMuted, fontSize: 12 },
-  signOut: { color: colors.textFaint, fontSize: 11 },
-
-  bannerStack: {
-    marginHorizontal: spacing.md,
-    marginTop: spacing.md,
-    gap: spacing.sm,
-  },
-  banner: {},
-  bannerRow: { flexDirection: "row", alignItems: "flex-start", gap: spacing.sm },
-  bannerTitle: { ...typography.body, fontWeight: "700" },
-  bannerSub: { ...typography.small, marginTop: 2, lineHeight: 17 },
-
-  stageCard: { marginHorizontal: spacing.md, marginTop: spacing.md, borderWidth: 1 },
-  stageHead: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
-  stageTitle: { fontSize: 16, fontWeight: "700" },
-  stageSub: { ...typography.small, marginTop: 2, lineHeight: 17 },
-  vehicleStrip: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing.sm,
-    marginTop: spacing.md,
-    paddingTop: spacing.md,
-    borderTopWidth: 1,
-    borderTopColor: colors.cardBorder,
-  },
-  vehicleName: { ...typography.body, fontWeight: "600" },
-  vehicleSub: { ...typography.caption, marginTop: 2 },
-
-  block: { marginHorizontal: spacing.md, marginTop: spacing.md },
-  blockHead: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    gap: spacing.sm,
-    marginBottom: spacing.sm,
-  },
-  blockTitle: { ...typography.h3 },
-  link: { color: colors.teal, fontSize: 13, fontWeight: "600" },
-
-  pill: {
-    paddingHorizontal: 9,
-    paddingVertical: 3,
+  page: { flex: 1, backgroundColor: colors.page },
+  scroll: { padding: spacing.md, gap: spacing.md },
+  center: { flex: 1, alignItems: "center", justifyContent: "center", gap: spacing.sm },
+  errorText: { ...typography.body, color: colors.textMuted, textAlign: "center" },
+  retry: {
+    marginTop: spacing.sm,
+    backgroundColor: colors.teal,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.sm,
     borderRadius: radius.full,
+  },
+  retryText: { color: "#fff", fontWeight: "700" },
+
+  header: { flexDirection: "row", alignItems: "center", gap: spacing.sm + 2 },
+  avatar: {
+    width: 42,
+    height: 42,
+    borderRadius: radius.full,
+    backgroundColor: colors.teal,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  avatarText: { color: "#fff", fontWeight: "800", fontSize: 14 },
+  hello: { ...typography.h2 },
+  tier: { ...typography.small, color: colors.orange, fontWeight: "600" },
+  bell: {
+    width: 40,
+    height: 40,
+    borderRadius: radius.full,
+    backgroundColor: colors.card,
+    alignItems: "center",
+    justifyContent: "center",
     borderWidth: 1,
+    borderColor: colors.cardBorder,
+    ...shadow.card,
   },
-  pillText: { fontSize: 11, fontWeight: "700" },
+  bellDot: {
+    position: "absolute",
+    top: 9,
+    right: 10,
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: colors.red,
+    borderWidth: 1.5,
+    borderColor: colors.card,
+  },
 
-  bigLine: { fontSize: 20, fontWeight: "700", color: colors.text },
-  subLine: { ...typography.small, marginTop: 4, lineHeight: 18 },
-
-  cardFoot: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
+  carCard: {
+    backgroundColor: colors.card,
+    borderRadius: radius.xl,
+    borderWidth: 1,
+    borderColor: colors.cardBorder,
+    padding: spacing.md,
     gap: spacing.sm,
-    marginTop: spacing.md,
-    paddingTop: spacing.sm,
-    borderTopWidth: 1,
-    borderTopColor: colors.cardBorder,
+    ...shadow.card,
   },
-  footLink: { flexDirection: "row", alignItems: "center", gap: 2 },
-
-  leadBody: { ...typography.small, color: colors.text, lineHeight: 19 },
-  leadRows: { marginTop: spacing.sm, gap: spacing.sm },
-  leadRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing.sm,
-    padding: spacing.sm,
-    backgroundColor: "rgba(255,255,255,0.04)",
-    borderRadius: radius.sm,
-  },
-  leadRowTitle: { ...typography.body, fontWeight: "600" },
-  leadRowBody: { ...typography.small, marginTop: 2, lineHeight: 17, flex: 1 },
-  stopRow: { flexDirection: "row", alignItems: "flex-start", gap: spacing.sm },
-  tipDot: { marginTop: 6 },
-  priceText: { ...typography.caption, color: colors.orange, fontWeight: "700" },
-  leadActions: { flexDirection: "row", flexWrap: "wrap", gap: spacing.md },
-  leadAction: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    marginTop: spacing.md,
-  },
-
-  seasonHead: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
-
-  statRow: { flexDirection: "row", gap: spacing.sm },
-  stat: {
-    flex: 1,
-    padding: spacing.sm,
-    backgroundColor: "rgba(255,255,255,0.04)",
-    borderRadius: radius.sm,
-    alignItems: "center",
-  },
-  statValue: { ...typography.body, fontWeight: "700" },
-  statLabel: { ...typography.caption, marginTop: 2 },
-
-  headline: { ...typography.small, color: colors.text, marginTop: spacing.md, lineHeight: 18 },
-
-  chipRow: { flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: spacing.sm },
-  chip: {
+  carTop: { flexDirection: "row", alignItems: "flex-start", gap: spacing.sm },
+  carName: { ...typography.h2 },
+  carDetail: { ...typography.small, marginTop: 1 },
+  liveBadge: {
     flexDirection: "row",
     alignItems: "center",
     gap: 5,
+    backgroundColor: colors.greenLight,
+    borderRadius: radius.full,
     paddingHorizontal: 9,
     paddingVertical: 4,
-    borderRadius: radius.full,
-    borderWidth: 1,
   },
-  chipDot: { width: 6, height: 6, borderRadius: 3 },
-  chipText: { ...typography.caption, color: colors.text },
+  liveDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: colors.green },
+  liveText: { fontSize: 10, fontWeight: "800", color: colors.green, letterSpacing: 0.6 },
+  carBottom: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
+  statusPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    borderRadius: radius.full,
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+  },
+  statusPillText: { fontSize: 12, fontWeight: "700" },
+  reportBtn: {
+    marginLeft: "auto",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    backgroundColor: colors.ink,
+    borderRadius: radius.full,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 10,
+  },
+  reportBtnText: { color: "#fff", fontWeight: "700", fontSize: 13 },
 
-  docRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm, paddingVertical: 6 },
-  docName: { ...typography.body },
-  docSub: { ...typography.caption, marginTop: 1 },
-  docDays: { ...typography.caption, fontWeight: "700" },
+  tileRow: { flexDirection: "row", gap: spacing.sm },
+  tile: {
+    flex: 1,
+    backgroundColor: colors.card,
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    borderColor: colors.cardBorder,
+    padding: spacing.sm + 2,
+    gap: 2,
+    ...shadow.card,
+  },
+  tileLabel: { ...typography.caption, color: colors.textMuted },
+  tileValue: { fontSize: 19, fontWeight: "800", color: colors.text },
+  tileUnit: { fontSize: 12, fontWeight: "600", color: colors.textMuted },
+  tileFoot: { ...typography.caption },
 
-  loyaltyRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
-  loyaltyText: { ...typography.body, flex: 1 },
+  card: {
+    backgroundColor: colors.card,
+    borderRadius: radius.xl,
+    borderWidth: 1,
+    borderColor: colors.cardBorder,
+    padding: spacing.md,
+    gap: spacing.sm,
+    ...shadow.card,
+  },
+  seasonCard: { backgroundColor: colors.blueLight, borderColor: "rgba(47,107,240,0.16)" },
+  cardTitle: { ...typography.h3 },
+  cardBody: { ...typography.body, color: colors.textMuted, lineHeight: 19 },
+  seasonTip: { ...typography.small, color: colors.blue, fontWeight: "600" },
+  rowBetween: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: spacing.sm },
+  inline: { flexDirection: "row", alignItems: "center", gap: 6 },
+  tinyMuted: { ...typography.caption, color: colors.textMuted },
+  linkText: { ...typography.small, color: colors.teal, fontWeight: "700" },
 
-  timelineLink: {
+  bigWhen: { fontSize: 21, fontWeight: "800", color: colors.text },
+  softPill: {
+    backgroundColor: colors.pageAlt,
+    borderRadius: radius.full,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
+  softPillText: { fontSize: 11, fontWeight: "700", color: colors.textMuted },
+  leaveBox: {
     flexDirection: "row",
     alignItems: "center",
     gap: spacing.sm,
-    marginHorizontal: spacing.md,
-    marginTop: spacing.md,
-    padding: spacing.md,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: `${colors.teal}33`,
-    backgroundColor: `${colors.teal}0d`,
+    backgroundColor: colors.cardAlt,
+    borderRadius: radius.lg,
+    padding: spacing.sm + 2,
   },
-  timelineText: { ...typography.body, flex: 1, fontWeight: "600" },
-
-  sectionTitle: {
-    ...typography.small,
-    color: colors.textMuted,
-    fontWeight: "600",
-    paddingHorizontal: spacing.md,
-    marginTop: spacing.lg,
-    marginBottom: spacing.sm,
-  },
-  grid: { flexDirection: "row", flexWrap: "wrap", paddingHorizontal: spacing.md, gap: spacing.sm },
-  tile: {
-    width: "22.4%",
-    backgroundColor: colors.card,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.cardBorder,
+  leaveLabel: { ...typography.caption, color: colors.textMuted },
+  leaveValue: { ...typography.body, fontWeight: "700" },
+  cta: {
+    alignSelf: "flex-start",
+    flexDirection: "row",
     alignItems: "center",
-    paddingVertical: 14,
     gap: 6,
-  },
-  tileLabel: { color: colors.textMuted, fontSize: 10, textAlign: "center" },
-
-  footnote: {
-    ...typography.caption,
-    lineHeight: 16,
-    marginTop: spacing.md,
+    backgroundColor: colors.teal,
+    borderRadius: radius.full,
     paddingHorizontal: spacing.md,
+    paddingVertical: 9,
   },
+  ctaText: { color: "#fff", fontWeight: "700", fontSize: 13 },
+
+  bigNumber: { fontSize: 34, fontWeight: "800", color: colors.text },
+  bigUnit: { fontSize: 15, fontWeight: "700", color: colors.textMuted },
+  mixBar: { flexDirection: "row", height: 8, borderRadius: 4, overflow: "hidden" },
+  mixKeys: { flexDirection: "row", gap: spacing.md },
+  miniRow: { flexDirection: "row", gap: spacing.sm },
+  mini: {
+    flex: 1,
+    backgroundColor: colors.cardAlt,
+    borderRadius: radius.md,
+    padding: spacing.sm,
+    gap: 2,
+  },
+  miniValue: { ...typography.body, fontWeight: "700", textTransform: "capitalize" },
+  noteRow: { flexDirection: "row", alignItems: "center", gap: 6 },
+  noteText: { ...typography.small, color: colors.text, flex: 1 },
+
+  barRow: { gap: 5, paddingTop: spacing.xs },
+  barLabel: { ...typography.body, fontWeight: "600" },
+  barPct: { fontSize: 12, fontWeight: "700" },
+  barTrack: { height: 7, borderRadius: 4, backgroundColor: colors.pageAlt, overflow: "hidden" },
+  barFill: { height: "100%", borderRadius: 4 },
+
+  planRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.sm + 2,
+    paddingVertical: spacing.sm,
+    borderTopWidth: 1,
+    borderTopColor: colors.divider,
+  },
+  stamp: {
+    width: 46,
+    paddingVertical: 5,
+    borderRadius: radius.md,
+    backgroundColor: colors.cardAlt,
+    alignItems: "center",
+  },
+  stampTop: { fontSize: 10, fontWeight: "800", color: colors.textMuted, letterSpacing: 0.4 },
+  stampBottom: { fontSize: 15, fontWeight: "800", color: colors.text },
+  planTitle: { ...typography.body, fontWeight: "700" },
 });

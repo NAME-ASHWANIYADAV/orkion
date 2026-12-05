@@ -3,10 +3,10 @@ import { NavigationContainer, useNavigationContainerRef } from "@react-navigatio
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
 import { Ionicons } from "@expo/vector-icons";
-import { ActivityIndicator, Alert, View } from "react-native";
+import { ActivityIndicator, Alert, StyleSheet, View } from "react-native";
 import { staff } from "@/api";
 import { getOwnerToken, getStaffToken, onAuthLost } from "@/api/client";
-import { colors } from "@/theme";
+import { colors, radius } from "@/theme";
 
 // Auth
 import LoginScreen from "@/screens/auth/LoginScreen";
@@ -27,6 +27,7 @@ import WarrantyScreen from "@/screens/owner/WarrantyScreen";
 import TradeInScreen from "@/screens/owner/TradeInScreen";
 import TimelineScreen from "@/screens/owner/TimelineScreen";
 import VehicleProfileScreen from "@/screens/owner/VehicleProfileScreen";
+import MenuScreen from "@/screens/owner/MenuScreen";
 import AppointmentScreen from "@/screens/owner/AppointmentScreen";
 import CaseDetailScreen from "@/screens/owner/CaseDetailScreen";
 import RewardsScreen from "@/screens/owner/RewardsScreen";
@@ -49,21 +50,39 @@ const Tab = createBottomTabNavigator();
 const TAB_ICONS: Record<string, { active: string; inactive: string }> = {
   Home: { active: "home", inactive: "home-outline" },
   Service: { active: "construct", inactive: "construct-outline" },
+  CarTab: { active: "cube", inactive: "cube-outline" },
   Chat: { active: "chatbubble-ellipses", inactive: "chatbubble-ellipses-outline" },
-  Loyalty: { active: "gift", inactive: "gift-outline" },
-  Preferences: { active: "settings", inactive: "settings-outline" },
+  More: { active: "menu", inactive: "menu-outline" },
 };
+
+/**
+ * The car button in the middle of the bar.
+ *
+ * It is the one thing an owner opens most, and a raised dark button says that
+ * without a label competing with the four around it. It is still a real tab,
+ * so the back behaviour and the focus state are the navigator's, not ours.
+ */
+function CarTabButton({ focused }: { focused: boolean }) {
+  return (
+    <View style={tabStyles.carButtonWrap}>
+      <View style={[tabStyles.carButton, focused && { backgroundColor: colors.teal }]}>
+        <Ionicons name={focused ? "cube" : "cube-outline"} size={23} color="#fff" />
+      </View>
+    </View>
+  );
+}
 
 function OwnerTabs() {
   return (
     <Tab.Navigator
       screenOptions={({ route }) => ({
         headerShown: false,
-        tabBarStyle: { backgroundColor: colors.navBg, borderTopColor: "rgba(255,255,255,0.05)" },
+        tabBarStyle: tabStyles.bar,
         tabBarActiveTintColor: colors.teal,
         tabBarInactiveTintColor: colors.textFaint,
-        tabBarLabelStyle: { fontSize: 10 },
+        tabBarLabelStyle: { fontSize: 10, fontWeight: "600", marginBottom: 4 },
         tabBarIcon: ({ focused, color, size }) => {
+          if (route.name === "CarTab") return <CarTabButton focused={focused} />;
           const icons = TAB_ICONS[route.name];
           const name = focused ? icons?.active : icons?.inactive;
           return <Ionicons name={(name ?? "ellipse-outline") as any} size={size} color={color} />;
@@ -72,12 +91,42 @@ function OwnerTabs() {
     >
       <Tab.Screen name="Home" component={DashboardScreen} />
       <Tab.Screen name="Service" component={ServiceScreen} />
-      <Tab.Screen name="Chat" component={ChatScreen} />
-      <Tab.Screen name="Loyalty" component={LoyaltyScreen} />
-      <Tab.Screen name="Preferences" component={PreferencesScreen} />
+      <Tab.Screen
+        name="CarTab"
+        component={VehicleProfileScreen}
+        options={{ title: "My car" }}
+      />
+      <Tab.Screen name="Chat" component={ChatScreen} options={{ title: "Ask" }} />
+      <Tab.Screen name="More" component={MenuScreen} />
     </Tab.Navigator>
   );
 }
+
+const tabStyles = StyleSheet.create({
+  bar: {
+    backgroundColor: colors.navBg,
+    borderTopColor: colors.divider,
+    height: 64,
+    paddingTop: 6,
+    paddingBottom: 8,
+  },
+  carButtonWrap: { width: 54, alignItems: "center" },
+  carButton: {
+    position: "absolute",
+    top: -16,
+    width: 50,
+    height: 50,
+    borderRadius: radius.lg,
+    backgroundColor: colors.ink,
+    alignItems: "center",
+    justifyContent: "center",
+    shadowColor: "#0f1b33",
+    shadowOpacity: 0.26,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 6 },
+    elevation: 9,
+  },
+});
 
 /** Every tab the API can name, and the screen behind it.
  *
@@ -289,6 +338,8 @@ export default function AppNavigator() {
         <Stack.Screen name="Rewards" component={RewardsScreen} />
         <Stack.Screen name="Privacy" component={PrivacyScreen} />
         <Stack.Screen name="Trips" component={TripsScreen} />
+        <Stack.Screen name="Loyalty" component={LoyaltyScreen} />
+        <Stack.Screen name="Preferences" component={PreferencesScreen} />
 
         {/* Staff */}
         <Stack.Screen name="StaffTabs" component={StaffTabs} />
@@ -297,6 +348,7 @@ export default function AppNavigator() {
         <Stack.Screen name="Tasks" component={StaffTasksScreen} />
         <Stack.Screen name="TradeInLeads" component={TradeInLeadsScreen} />
         <Stack.Screen name="DemoPanel" component={DemoPanelScreen} />
+        <Stack.Screen name="StaffCases" component={StaffCasesScreen} />
       </Stack.Navigator>
     </NavigationContainer>
   );
