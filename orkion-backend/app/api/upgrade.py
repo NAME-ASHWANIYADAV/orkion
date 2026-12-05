@@ -75,6 +75,32 @@ def _seeded(*parts: str) -> random.Random:
     return random.Random(int(digest[:16], 16))
 
 
+async def _servicing_city(db: AsyncSession, customer: Customer) -> str | None:
+    """The city of the workshop that last serviced this owner's car.
+
+    Booking resolves the store the same way, so the owner's address and the
+    store they are sent to end up in the same place and the drive time means
+    something.
+    """
+    from app.models.service import RepairOrder
+    from app.models.store import Store
+
+    city = (
+        await db.execute(
+            select(Store.city)
+            .join(RepairOrder, RepairOrder.store_id == Store.id)
+            .join(Vehicle, Vehicle.id == RepairOrder.vehicle_id)
+            .where(Vehicle.customer_id == customer.id)
+            .order_by(RepairOrder.open_date.desc().nullslast())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    if not city:
+        return None
+    # The seed writes "New Delhi"; the coordinate table is keyed on "Delhi".
+    return "Delhi" if city.strip().lower() in ("new delhi", "delhi") else city.strip()
+
+
 async def _require_admin(staff: StaffUser) -> None:
     if staff.role not in (StaffRole.dealer_admin, StaffRole.service_manager):
         raise HTTPException(status_code=403, detail="Dealer admin or service manager only")
@@ -118,9 +144,12 @@ async def upgrade_demo_data(
     placed = 0
     consented = 0
     for i, customer in enumerate(customers):
-        if not customer.city:
-            city = CITIES[i % len(CITIES)]
-            lat, lon = CITY_LATLON[city]
+        # An owner lives near the workshop that services their car. Handing out
+        # cities round-robin put a Mumbai owner against a Delhi store and the
+        # leave-by time came out at 58 hours.
+        city = await _servicing_city(db, customer) or CITIES[i % len(CITIES)]
+        if customer.city != city or customer.latitude is None:
+            lat, lon = CITY_LATLON.get(city, CITY_LATLON["Delhi"])
             jitter = _seeded("addr", str(customer.id))
             customer.city = city
             customer.address = ADDRESSES[i % len(ADDRESSES)]
