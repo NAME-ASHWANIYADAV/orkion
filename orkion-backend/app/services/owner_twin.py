@@ -159,46 +159,42 @@ async def refresh_twin(session: AsyncSession, customer_id: uuid.UUID) -> OwnerTw
     # them are ever answered. Each carries its reason in the same words the
     # staff screen shows, so the score and its explanation cannot drift apart.
     risk = 0.0
-    reasons: list[str] = []
+    reasons: list[dict] = []
+
+    def add(weight: float, code: str, text: str) -> None:
+        """Record what a signal contributed, so the parts add up to the score."""
+        nonlocal risk
+        risk += weight
+        reasons.append({"code": code, "text": text, "weight": round(weight, 2)})
 
     if twin.last_service_date:
         months_since_service = (today - twin.last_service_date).days / 30
         gap = int(months_since_service)
         if months_since_service > 24:
-            risk += 0.45
-            reasons.append(f"No service for {gap} months")
+            add(0.45, "service_lapsed", f"No service for {gap} months")
         elif months_since_service > 18:
-            risk += 0.35
-            reasons.append(f"No service for {gap} months")
+            add(0.35, "service_lapsed", f"No service for {gap} months")
         elif months_since_service > 12:
-            risk += 0.20
-            reasons.append(f"Last service was {gap} months ago")
+            add(0.20, "service_overdue", f"Last service was {gap} months ago")
         elif months_since_service > 9:
-            risk += 0.10
-            reasons.append(f"Last service was {gap} months ago")
+            add(0.10, "service_overdue", f"Last service was {gap} months ago")
     elif vehicle.delivery_date and (today - vehicle.delivery_date).days > 365:
-        # Never been back since the car was handed over.
-        risk += 0.30
-        reasons.append("Has never returned since delivery")
+        add(0.30, "never_serviced", "Has never returned since delivery")
 
     # Past the window this owner's own driving puts them in, not a calendar guess.
     if twin.service_trigger == "overdue":
-        risk += 0.20
-        reasons.append("Past their service due date")
+        add(0.20, "past_due_window", "Past their service due date")
 
     if twin.has_open_complaint:
-        risk += 0.25
-        reasons.append("An open complaint")
+        add(0.25, "open_complaint", "A complaint is still open")
 
     # Messages go out and nothing comes back. The column defaults to 1.0, so
     # this only ever fires where there is real evidence of silence.
     rate = twin.response_rate if twin.response_rate is not None else 1.0
     if rate < 0.15:
-        risk += 0.20
-        reasons.append("Answers almost nothing we send")
+        add(0.20, "stopped_replying", "Answers almost nothing we send")
     elif rate < 0.35:
-        risk += 0.10
-        reasons.append(f"Answers about {round(rate * 100)}% of messages")
+        add(0.10, "stopped_replying", f"Answers about {round(rate * 100)}% of messages")
 
     twin.churn_risk_score = min(risk, 1.0)
     extended = dict(twin.extended_json or {})

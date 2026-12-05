@@ -833,6 +833,25 @@ def run(base: str) -> int:
                       f"complaint={r.get('has_open_complaint')}" for r in chrows[:3]))
     # The headline and the list behind it once used different bars, so the
     # dashboard said one owner while the list named two.
+    # The console used to explain a 0.65 score with one reason worth 0.30, from
+    # its own ladder of thresholds. The parts have to add up to the figure they
+    # sit under, or the explanation is decoration.
+    if chrows:
+        risky_id = chrows[0].get("customer_id")
+        o_risk = (mgr.ok(f"/api/v1/staff/owner360/{risky_id}") or {}).get("churn") or {}
+        o_reasons = o_risk.get("reasons") or []
+        weighed = sum(float(r.get("weight") or 0) for r in o_reasons if isinstance(r, dict))
+        score = float(o_risk.get("score") or 0)
+        a.check("F15", "Owner 360 explains the risk score with the signals that built it",
+                bool(o_reasons) and abs(weighed - score) < 0.011,
+                f"score {score} vs weights summing to {round(weighed, 2)}: "
+                f"{[r.get('text') for r in o_reasons if isinstance(r, dict)]}")
+        a.check("F15", "The console and the dashboard give the same account of one owner",
+                {r.get("text") for r in o_reasons if isinstance(r, dict) and r.get("weight")}
+                == set(chrows[0].get("reasons") or []),
+                f"console {[r.get('text') for r in o_reasons if isinstance(r, dict) and r.get('weight')]}"
+                f" vs list {chrows[0].get('reasons')}")
+
     a.check("F15", "The headline at-risk count matches the list it opens to",
             (kpis or {}).get("high_churn_risk") == len(chrows),
             f"headline {(kpis or {}).get('high_churn_risk')} vs {len(chrows)} in the list")

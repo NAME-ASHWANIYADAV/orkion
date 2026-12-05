@@ -606,11 +606,35 @@ async def _journey_bundle(db: AsyncSession, *, customer, vehicle, twin, day) -> 
 
 
 def _churn_reasons(*, twin, customer, days_since_service: int | None, open_complaint: bool) -> list[dict]:
-    """Why this owner might leave, in the words the console shows."""
+    """Why this owner might leave, in the words the console shows.
+
+    The signals that built the score are written down where it is worked out,
+    with what each one contributed, so they are read back here rather than
+    guessed at again. This function once had its own thresholds and weights: a
+    0.65 score came back explained by a single reason worth 0.30, and the
+    console and the dashboard gave different accounts of the same number.
+
+    What follows the stored reasons is context a dealer wants but the score
+    does not use, and it is marked as weighing nothing so the parts still add
+    up to the figure above them.
+    """
     reasons: list[dict] = []
     score = (twin.churn_risk_score or 0.0) if twin else 0.0
 
-    if days_since_service is None:
+    stored = (twin.extended_json or {}).get("churn_reasons") if twin else None
+    if stored:
+        for row in stored:
+            if isinstance(row, dict):
+                reasons.append(
+                    {
+                        "code": row.get("code") or "signal",
+                        "text": row.get("text") or "",
+                        "weight": row.get("weight") or 0.0,
+                    }
+                )
+            else:
+                reasons.append({"code": "signal", "text": str(row), "weight": 0.0})
+    elif days_since_service is None:
         reasons.append(
             {
                 "code": "never_serviced",
@@ -634,11 +658,11 @@ def _churn_reasons(*, twin, customer, days_since_service: int | None, open_compl
                 "weight": 0.15,
             }
         )
-    if open_complaint:
+    if not stored and open_complaint:
         reasons.append(
             {"code": "open_complaint", "text": "A complaint is still open.", "weight": 0.25}
         )
-    if twin and (twin.response_rate or 1.0) < 0.35:
+    if not stored and twin and (twin.response_rate or 1.0) < 0.35:
         reasons.append(
             {
                 "code": "stopped_replying",
@@ -646,16 +670,17 @@ def _churn_reasons(*, twin, customer, days_since_service: int | None, open_compl
                 "weight": 0.2,
             }
         )
+    # Context from here down: true, worth knowing, and not part of the score.
     if not customer.marketing_consent:
         reasons.append(
-            {"code": "offers_off", "text": "Offers are switched off in Preferences.", "weight": 0.1}
+            {"code": "offers_off", "text": "Offers are switched off in Preferences.", "weight": 0.0}
         )
     if twin and twin.warranty_stage in ("expired", "out_of_warranty"):
         reasons.append(
             {
                 "code": "warranty_over",
                 "text": "Warranty has ended, so there is no longer a reason to come back.",
-                "weight": 0.15,
+                "weight": 0.0,
             }
         )
     if not reasons and score < 0.3:
