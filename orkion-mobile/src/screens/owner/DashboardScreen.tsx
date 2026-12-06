@@ -251,7 +251,7 @@ export default function DashboardScreen() {
             </View>
             <View style={styles.liveBadge}>
               <View style={styles.liveDot} />
-              <Text style={styles.liveText}>LIVE</Text>
+              <Text style={styles.liveText}>LIVE 3D</Text>
             </View>
           </View>
 

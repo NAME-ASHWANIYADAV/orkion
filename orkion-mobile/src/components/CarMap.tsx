@@ -24,6 +24,8 @@ import Svg, {
   Path,
   Stop,
 } from "react-native-svg";
+import { Ionicons } from "@expo/vector-icons";
+import Car3D from "./Car3D";
 import { colors, radius, spacing, statusColor, typography } from "@/theme";
 
 export interface CarPart {
@@ -112,6 +114,13 @@ export default function CarMap({ parts, paint, selected, onSelect }: Props) {
   const [width, setWidth] = useState(0);
   const height = width ? (width * VIEW_H) / VIEW_W : 170;
 
+  /* The model is the default view. The flat diagram stays one tap away and
+     takes over by itself where the device gives us no WebGL context, so the
+     car is never simply missing. */
+  const [threeD, setThreeD] = useState(true);
+  const [glFailed, setGlFailed] = useState(false);
+  const showModel = threeD && !glFailed;
+
   const dots = useMemo(
     () =>
       parts.map((part) => {
@@ -132,9 +141,19 @@ export default function CarMap({ parts, paint, selected, onSelect }: Props) {
   return (
     <View style={{ gap: spacing.sm }}>
     <View
-      style={{ height }}
+      style={{ height: showModel ? Math.max(height, 240) : height }}
       onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
     >
+      {showModel ? (
+        <Car3D
+          parts={parts}
+          paint={paint}
+          selected={selected}
+          onSelect={(key) => onSelect?.(key)}
+          onUnsupported={() => setGlFailed(true)}
+        />
+      ) : (
+      <>
       <Svg width="100%" height="100%" viewBox={`0 0 ${VIEW_W} ${VIEW_H}`}>
         <Defs>
           <LinearGradient id="body" x1="0" y1="0" x2="0" y2="1">
@@ -238,7 +257,27 @@ export default function CarMap({ parts, paint, selected, onSelect }: Props) {
           ]}
         />
       ))}
+      </>
+      )}
 
+      {/* Which view you are looking at, and the way back to the other one. */}
+      <TouchableOpacity
+        style={styles.toggle}
+        activeOpacity={0.85}
+        onPress={() => setThreeD((on) => !on)}
+        disabled={glFailed}
+        accessibilityRole="button"
+        accessibilityLabel={
+          showModel ? "Show the flat parts diagram" : "Show the car in 3D"
+        }
+      >
+        <Ionicons
+          name={showModel ? "list-outline" : "cube-outline"}
+          size={13}
+          color={colors.text}
+        />
+        <Text style={styles.toggleText}>{showModel ? "Parts" : "3D"}</Text>
+      </TouchableOpacity>
     </View>
 
       {/* Under the car rather than over it: an overlay hid the wheels and the
@@ -295,6 +334,21 @@ const styles = StyleSheet.create({
     marginLeft: -HIT / 2,
     marginTop: -HIT / 2,
   },
+  toggle: {
+    position: "absolute",
+    right: 0,
+    top: 0,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    backgroundColor: colors.cardAlt,
+    borderWidth: 1,
+    borderColor: colors.cardBorder,
+    borderRadius: radius.full,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+  },
+  toggleText: { fontSize: 11, fontWeight: "700", color: colors.text },
   callout: {},
   calloutCard: {
     backgroundColor: colors.cardAlt,
