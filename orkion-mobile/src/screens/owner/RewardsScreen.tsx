@@ -15,6 +15,7 @@ import Card from "@/components/Card";
 import Header from "@/components/Header";
 import Button from "@/components/Button";
 import Spinner from "@/components/Spinner";
+import { useI18n } from "@/i18n";
 import { colors, radius, spacing, typography } from "@/theme";
 import { fmtDate, fmtLabel } from "@/lib/format";
 
@@ -46,6 +47,7 @@ const CATEGORY_ICON: Record<string, string> = {
 };
 
 export default function RewardsScreen() {
+  const { t } = useI18n();
   const [data, setData] = useState<RewardsData | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -103,7 +105,7 @@ export default function RewardsScreen() {
 
   return (
     <View style={styles.flex}>
-      <Header title="Rewards" subtitle="What your points are worth" />
+      <Header title={t("rew.title")} subtitle={t("rew.subtitle")} />
       <ScrollView
         contentContainerStyle={styles.container}
         refreshControl={
@@ -156,7 +158,7 @@ export default function RewardsScreen() {
         </Card>
 
         {/* ---------- Catalogue ---------- */}
-        <Text style={styles.sectionLabel}>The catalogue</Text>
+        <Text style={styles.sectionLabel}>{t("rew.catalogue")}</Text>
         {data.rewards.length === 0 ? (
           <Card>
             <Text style={styles.empty}>
@@ -193,7 +195,7 @@ export default function RewardsScreen() {
 
                 {open ? (
                   <Button
-                    label="Redeem"
+                    label={t("rew.redeem")}
                     onPress={() => confirmRedeem(reward)}
                     loading={busyId === reward.id}
                     style={{ marginTop: spacing.md }}
@@ -219,7 +221,7 @@ export default function RewardsScreen() {
         )}
 
         {/* ---------- Your vouchers ---------- */}
-        <Text style={styles.sectionLabel}>Your vouchers</Text>
+        <Text style={styles.sectionLabel}>{t("rew.vouchers")}</Text>
         {data.redemptions.length === 0 ? (
           <Card>
             <Text style={styles.empty}>

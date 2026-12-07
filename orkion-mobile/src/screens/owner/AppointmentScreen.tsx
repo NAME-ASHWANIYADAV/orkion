@@ -177,13 +177,13 @@ export default function AppointmentScreen() {
   if (error || !appointment) {
     return (
       <View style={styles.flex}>
-        <Header title="Your booking" />
+        <Header title={t("appt.title")} />
         <ServerBanner />
         <View style={styles.content}>
           <Card variant="danger">
             <Text style={styles.body}>{error ?? "We could not open this booking."}</Text>
           </Card>
-          <Button label="Try again" variant="secondary" onPress={load} style={styles.block} />
+          <Button label={t("appt.tryAgain")} variant="secondary" onPress={load} style={styles.block} />
         </View>
       </View>
     );
@@ -196,7 +196,7 @@ export default function AppointmentScreen() {
 
   return (
     <View style={styles.flex}>
-      <Header title="Your booking" subtitle={appointment.store.name} />
+      <Header title={t("appt.title")} subtitle={appointment.store.name} />
       <ServerBanner />
       <ScrollView
         contentContainerStyle={styles.content}
@@ -249,7 +249,7 @@ export default function AppointmentScreen() {
 
         {/* When to set off. */}
         <Card style={styles.block}>
-          <Text style={styles.sectionTitle}>Getting there</Text>
+          <Text style={styles.sectionTitle}>{t("appt.gettingThere")}</Text>
           {appointment.leave_by_time ? (
             <>
               <Text style={styles.heading}>
@@ -271,7 +271,7 @@ export default function AppointmentScreen() {
 
         {/* The store. */}
         <Card style={styles.block}>
-          <Text style={styles.sectionTitle}>Where</Text>
+          <Text style={styles.sectionTitle}>{t("appt.where")}</Text>
           <Text style={styles.storeName}>{appointment.store.name}</Text>
           {appointment.store.address ? (
             <Text style={styles.body}>{appointment.store.address}</Text>
@@ -334,7 +334,7 @@ export default function AppointmentScreen() {
 
         {appointment.notes ? (
           <Card style={styles.block}>
-            <Text style={styles.sectionTitle}>Your note to the workshop</Text>
+            <Text style={styles.sectionTitle}>{t("appt.note")}</Text>
             <Text style={styles.body}>{appointment.notes}</Text>
           </Card>
         ) : null}
@@ -342,7 +342,7 @@ export default function AppointmentScreen() {
         {/* Move and cancel. */}
         {appointment.can_move || appointment.can_cancel ? (
           <Card style={styles.block}>
-            <Text style={styles.sectionTitle}>Change this visit</Text>
+            <Text style={styles.sectionTitle}>{t("appt.change")}</Text>
             {moving ? (
               <>
                 <SlotPicker
@@ -352,14 +352,14 @@ export default function AppointmentScreen() {
                   onChange={setNewSlotId}
                 />
                 <Button
-                  label="Move to this time"
+                  label={t("appt.moveTo")}
                   onPress={confirmMove}
                   loading={working}
                   disabled={!newSlotId}
                   style={styles.block}
                 />
                 <Button
-                  label="Keep the time I have"
+                  label={t("appt.keep")}
                   variant="ghost"
                   onPress={() => {
                     setMoving(false);
@@ -401,7 +401,7 @@ export default function AppointmentScreen() {
         {/* The note the owner will actually receive. */}
         {reminder ? (
           <Card style={styles.block}>
-            <Text style={styles.sectionTitle}>What we will send you</Text>
+            <Text style={styles.sectionTitle}>{t("appt.willSend")}</Text>
             <Text style={styles.body}>{reminder.body}</Text>
             {reminder.allowed ? (
               <Text style={styles.muted}>
@@ -411,7 +411,7 @@ export default function AppointmentScreen() {
               <View style={styles.held}>
                 <View style={styles.row}>
                   <Ionicons name="pause-circle-outline" size={18} color={colors.amber} />
-                  <Text style={[styles.label, styles.flex1]}>Held for now</Text>
+                  <Text style={[styles.label, styles.flex1]}>{t("appt.held")}</Text>
                 </View>
                 {reminder.plain.length > 0 ? (
                   reminder.plain.map((line, i) => (

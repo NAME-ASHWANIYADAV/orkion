@@ -38,6 +38,7 @@ import Card from "@/components/Card";
 import Header from "@/components/Header";
 import ServerBanner from "@/components/ServerBanner";
 import { fmtDate, fmtLabel } from "@/lib/format";
+import { useI18n } from "@/i18n";
 import { colors, radius, spacing, typography } from "@/theme";
 
 const DOC_ICONS: Record<string, string> = {
@@ -124,6 +125,7 @@ type CheckState = {
 };
 
 export default function DocumentsScreen() {
+  const { t } = useI18n();
   const route = useRoute();
   const vehicleId = (route.params as { vehicleId?: string } | undefined)?.vehicleId;
 
@@ -466,7 +468,7 @@ export default function DocumentsScreen() {
               accessibilityLabel={`Renew your ${name.toLowerCase()}`}
             >
               <Ionicons name="refresh" size={14} color={colors.teal} />
-              <Text style={styles.actionText}>Renew</Text>
+              <Text style={styles.actionText}>{t("doc.renew")}</Text>
             </TouchableOpacity>
           ) : null}
 
@@ -479,7 +481,7 @@ export default function DocumentsScreen() {
             accessibilityLabel={`Check the details on your ${name.toLowerCase()}`}
           >
             <Ionicons name="create-outline" size={14} color={colors.teal} />
-            <Text style={styles.actionText}>Check the details</Text>
+            <Text style={styles.actionText}>{t("doc.checkDetails")}</Text>
           </TouchableOpacity>
 
           <TouchableOpacity
@@ -491,7 +493,7 @@ export default function DocumentsScreen() {
             accessibilityLabel={`Delete your ${name.toLowerCase()}`}
           >
             <Ionicons name="trash-outline" size={14} color={colors.red} />
-            <Text style={[styles.actionText, { color: colors.red }]}>Delete</Text>
+            <Text style={[styles.actionText, { color: colors.red }]}>{t("doc.delete")}</Text>
           </TouchableOpacity>
         </View>
       </Card>
@@ -500,7 +502,7 @@ export default function DocumentsScreen() {
 
   const header = (
     <Header
-      title="Glovebox"
+      title={t("doc.title")}
       subtitle={vehicleId ? "This car's papers" : undefined}
       right={
         <TouchableOpacity
@@ -549,7 +551,7 @@ export default function DocumentsScreen() {
 
         {failure ? (
           <Card variant="danger">
-            <Text style={styles.sectionTitle}>We could not open your glovebox</Text>
+            <Text style={styles.sectionTitle}>{t("doc.loadFail")}</Text>
             <Text style={styles.bodyText}>{failure}</Text>
             <TouchableOpacity
               style={styles.retryBtn}
@@ -559,14 +561,14 @@ export default function DocumentsScreen() {
               accessibilityLabel="Try opening your glovebox again"
             >
               <Ionicons name="refresh" size={15} color={colors.teal} />
-              <Text style={styles.retryText}>Try again</Text>
+              <Text style={styles.retryText}>{t("cases.tryAgain")}</Text>
             </TouchableOpacity>
           </Card>
         ) : null}
 
         {!failure && docs.length === 0 ? (
           <Card>
-            <Text style={styles.sectionTitle}>Your glovebox is empty</Text>
+            <Text style={styles.sectionTitle}>{t("doc.empty")}</Text>
             <Text style={styles.bodyText}>
               This is where the car's papers live: insurance, registration, the pollution
               certificate, the warranty card, your invoices. Keep them here and you can
@@ -579,10 +581,10 @@ export default function DocumentsScreen() {
               disabled={uploading}
               activeOpacity={0.8}
               accessibilityRole="button"
-              accessibilityLabel="Add your first paper"
+              accessibilityLabel={t("doc.addFirst")}
             >
               <Ionicons name="add-circle-outline" size={15} color={colors.teal} />
-              <Text style={styles.retryText}>Add your first paper</Text>
+              <Text style={styles.retryText}>{t("doc.addFirst")}</Text>
             </TouchableOpacity>
           </Card>
         ) : null}
@@ -617,28 +619,28 @@ export default function DocumentsScreen() {
                 confirm here is what we act on.
               </Text>
 
-              <Text style={styles.fieldLabel}>Number on the paper</Text>
+              <Text style={styles.fieldLabel}>{t("doc.number")}</Text>
               <TextInput
                 value={check?.number ?? ""}
                 onChangeText={(v) => setCheck((c) => (c ? { ...c, number: v } : c))}
                 style={styles.input}
-                placeholder="As printed"
+                placeholder={t("doc.numberPh")}
                 placeholderTextColor={colors.textFaint}
                 autoCapitalize="characters"
                 accessibilityLabel="The number printed on the paper"
               />
 
-              <Text style={styles.fieldLabel}>Who issued it</Text>
+              <Text style={styles.fieldLabel}>{t("doc.issuer")}</Text>
               <TextInput
                 value={check?.issuer ?? ""}
                 onChangeText={(v) => setCheck((c) => (c ? { ...c, issuer: v } : c))}
                 style={styles.input}
-                placeholder="The company or office"
+                placeholder={t("doc.issuerPh")}
                 placeholderTextColor={colors.textFaint}
                 accessibilityLabel="Who issued the paper"
               />
 
-              <Text style={styles.fieldLabel}>The day it runs out</Text>
+              <Text style={styles.fieldLabel}>{t("doc.expiry")}</Text>
               <View style={styles.dateRow}>
                 <TextInput
                   value={check?.day ?? ""}
@@ -691,7 +693,7 @@ export default function DocumentsScreen() {
                   accessibilityRole="button"
                   accessibilityLabel="Leave it as it is"
                 >
-                  <Text style={styles.sheetCancelText}>Leave it</Text>
+                  <Text style={styles.sheetCancelText}>{t("doc.leaveIt")}</Text>
                 </TouchableOpacity>
                 <TouchableOpacity
                   style={styles.sheetSave}
@@ -704,7 +706,7 @@ export default function DocumentsScreen() {
                   {saving ? (
                     <ActivityIndicator size="small" color={colors.midnight} />
                   ) : (
-                    <Text style={styles.sheetSaveText}>These are right</Text>
+                    <Text style={styles.sheetSaveText}>{t("doc.theseRight")}</Text>
                   )}
                 </TouchableOpacity>
               </View>

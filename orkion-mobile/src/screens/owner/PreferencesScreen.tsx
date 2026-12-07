@@ -269,7 +269,7 @@ export default function PreferencesScreen() {
       <View style={styles.flex}>
         <Header title={t("tab.preferences")} showBack={false} />
         <View style={styles.center}>
-          <Text style={styles.body}>Your settings could not be loaded.</Text>
+          <Text style={styles.body}>{t("pref.loadFail")}</Text>
         </View>
       </View>
     );
@@ -283,7 +283,7 @@ export default function PreferencesScreen() {
     <View style={styles.flex}>
       <Header
         title={t("tab.preferences")}
-        subtitle="What reaches you, how, and when"
+        subtitle={t("pref.subtitle")}
         showBack={false}
       />
       <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
@@ -296,7 +296,7 @@ export default function PreferencesScreen() {
 
         {/* ---------------------------------------------------- purposes */}
         <Card>
-          <Text style={styles.sectionTitle}>What you agree to</Text>
+          <Text style={styles.sectionTitle}>{t("pref.agreeTo")}</Text>
           <Text style={styles.sectionSub}>
             Each one says what turning it off actually stops. Safety recalls always reach you.
           </Text>
@@ -330,7 +330,7 @@ export default function PreferencesScreen() {
           })}
           {prefs.purposes?.driving_insights ? (
             <Button
-              label="See your drives"
+              label={t("pref.seeDrives")}
               variant="secondary"
               onPress={() => navigation.navigate("Trips")}
               style={styles.linkBtn}
@@ -347,7 +347,7 @@ export default function PreferencesScreen() {
 
         {/* ---------------------------------------------------- channels */}
         <Card>
-          <Text style={styles.sectionTitle}>Where messages reach you</Text>
+          <Text style={styles.sectionTitle}>{t("pref.whereReach")}</Text>
           <Text style={styles.sectionSub}>
             Switch off a channel and nothing goes out on it, whatever the topic.
           </Text>
@@ -398,7 +398,7 @@ export default function PreferencesScreen() {
             );
           })}
 
-          <Text style={styles.label}>Preferred channel</Text>
+          <Text style={styles.label}>{t("pref.preferredChannel")}</Text>
           <Text style={styles.rowDetail}>
             Where we go first when something matters. The others stay as a fallback.
           </Text>
@@ -506,7 +506,7 @@ export default function PreferencesScreen() {
 
         {/* ---------------------------------------------------- language */}
         <Card>
-          <Text style={styles.sectionTitle}>Language</Text>
+          <Text style={styles.sectionTitle}>{t("pref.language")}</Text>
           <Text style={styles.sectionSub}>
             Your choice sets the language of your messages. English and Hindi also change the app's
             own text straight away.
@@ -545,7 +545,7 @@ export default function PreferencesScreen() {
               setAddressLine(text);
               setAddressDirty(true);
             }}
-            placeholder="House, street, area"
+            placeholder={t("pref.addrPh1")}
             placeholderTextColor={colors.textFaint}
             style={styles.input}
             accessibilityLabel="Street address"
@@ -556,14 +556,14 @@ export default function PreferencesScreen() {
               setCity(text);
               setAddressDirty(true);
             }}
-            placeholder="City"
+            placeholder={t("pref.addrPh2")}
             placeholderTextColor={colors.textFaint}
             style={styles.input}
-            accessibilityLabel="City"
+            accessibilityLabel={t("pref.addrPh2")}
           />
           {addressDirty ? (
             <Button
-              label="Save address"
+              label={t("pref.saveAddr")}
               onPress={() => save({ address: addressLine.trim(), city: city.trim() })}
               loading={saving}
               style={styles.linkBtn}
@@ -579,14 +579,14 @@ export default function PreferencesScreen() {
             all deleted.
           </Text>
           <Button
-            label="Privacy and your data"
+            label={t("pref.privacyLink")}
             variant="secondary"
             onPress={() => navigation.navigate("Privacy")}
             style={styles.linkBtn}
           />
         </Card>
 
-        <Button label="Sign out" variant="danger" onPress={handleSignOut} style={styles.signOut} />
+        <Button label={t("privacy.signOut")} variant="danger" onPress={handleSignOut} style={styles.signOut} />
       </ScrollView>
     </View>
   );

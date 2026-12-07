@@ -483,7 +483,7 @@ export default function ChatScreen() {
     return (
       <View style={styles.empty}>
         <Ionicons name="chatbubble-ellipses-outline" size={38} color={colors.textFaint} />
-        <Text style={styles.emptyTitle}>Ask about your car</Text>
+        <Text style={styles.emptyTitle}>{t("chat.askTitle")}</Text>
         <Text style={styles.emptyBody}>
           Your service dates, what the warranty still covers, your last bill — and a
           person whenever you would rather speak to one.
@@ -537,11 +537,11 @@ export default function ChatScreen() {
                 onPress={() => openWhy(item)}
                 style={styles.whyButton}
                 accessibilityRole="button"
-                accessibilityLabel="Why this answer?"
+                accessibilityLabel={t("chat.why")}
                 hitSlop={8}
               >
                 <Ionicons name="help-circle-outline" size={13} color={colors.textMuted} />
-                <Text style={styles.whyText}>Why this answer?</Text>
+                <Text style={styles.whyText}>{t("chat.why")}</Text>
               </TouchableOpacity>
             ) : null}
           </View>
@@ -567,7 +567,7 @@ export default function ChatScreen() {
             accessibilityRole="button"
             accessibilityLabel="Open the case this chat opened"
           >
-            <Text style={styles.handoffButtonText}>Open the case</Text>
+            <Text style={styles.handoffButtonText}>{t("chat.openCase")}</Text>
             <Ionicons name="arrow-forward" size={14} color={colors.amber} />
           </TouchableOpacity>
         </View>
@@ -597,7 +597,7 @@ export default function ChatScreen() {
               accessibilityLabel="Send this message again"
             >
               <Ionicons name="refresh" size={12} color={colors.red} />
-              <Text style={styles.retryRowText}>Tap to send again</Text>
+              <Text style={styles.retryRowText}>{t("chat.sendAgain")}</Text>
             </TouchableOpacity>
           ) : null}
         </View>
@@ -612,7 +612,7 @@ export default function ChatScreen() {
     >
       <Header
         title="ORKION"
-        subtitle="Your car, your dealer, one chat"
+        subtitle={t("chat.subtitle")}
         showBack={false}
         right={
           <TouchableOpacity
@@ -635,7 +635,7 @@ export default function ChatScreen() {
       {loading ? (
         <View style={styles.centre}>
           <ActivityIndicator color={colors.teal} />
-          <Text style={styles.centreText}>Opening your chat</Text>
+          <Text style={styles.centreText}>{t("chat.opening")}</Text>
         </View>
       ) : error ? (
         <View style={styles.centre}>
@@ -647,7 +647,7 @@ export default function ChatScreen() {
             accessibilityRole="button"
             accessibilityLabel="Try opening the chat again"
           >
-            <Text style={styles.retryButtonText}>Try again</Text>
+            <Text style={styles.retryButtonText}>{t("chat.tryAgain")}</Text>
           </TouchableOpacity>
         </View>
       ) : (
@@ -767,7 +767,7 @@ export default function ChatScreen() {
         >
           <Pressable style={styles.sheet} onPress={() => {}}>
             <View style={styles.sheetHead}>
-              <Text style={styles.sheetTitle}>Why this answer?</Text>
+              <Text style={styles.sheetTitle}>{t("chat.why")}</Text>
               <TouchableOpacity
                 onPress={() => setWhy(null)}
                 hitSlop={10}
@@ -782,7 +782,7 @@ export default function ChatScreen() {
               {why?.loading ? (
                 <View style={styles.sheetLoading}>
                   <ActivityIndicator color={colors.teal} />
-                  <Text style={styles.centreText}>Reading what we wrote down</Text>
+                  <Text style={styles.centreText}>{t("chat.readingNotes")}</Text>
                 </View>
               ) : null}
 
@@ -795,9 +795,9 @@ export default function ChatScreen() {
                     }}
                     style={styles.retryButton}
                     accessibilityRole="button"
-                    accessibilityLabel="Try again"
+                    accessibilityLabel={t("chat.tryAgain")}
                   >
-                    <Text style={styles.retryButtonText}>Try again</Text>
+                    <Text style={styles.retryButtonText}>{t("chat.tryAgain")}</Text>
                   </TouchableOpacity>
                 </>
               ) : null}

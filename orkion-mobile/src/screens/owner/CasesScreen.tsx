@@ -35,6 +35,7 @@ import Card from "@/components/Card";
 import Header from "@/components/Header";
 import ServerBanner from "@/components/ServerBanner";
 import { fmtRelative } from "@/lib/format";
+import { useI18n } from "@/i18n";
 import { colors, radius, spacing, typography } from "@/theme";
 
 /** The four states a case can be in, as a person would say them. */
@@ -81,6 +82,7 @@ function statusWord(status: string): string {
 }
 
 export default function CasesScreen() {
+  const { t } = useI18n();
   const navigation = useNavigation<any>();
 
   const [caseList, setCaseList] = useState<CaseItem[]>([]);
@@ -191,7 +193,7 @@ export default function CasesScreen() {
   const body = loading ? (
     <View style={styles.centre}>
       <ActivityIndicator color={colors.teal} />
-      <Text style={styles.centreText}>Looking up your cases</Text>
+      <Text style={styles.centreText}>{t("cases.looking")}</Text>
     </View>
   ) : error && caseList.length === 0 ? (
     <View style={styles.centre}>
@@ -201,9 +203,9 @@ export default function CasesScreen() {
         onPress={() => load("first")}
         style={styles.retryButton}
         accessibilityRole="button"
-        accessibilityLabel="Try again"
+        accessibilityLabel={t("cases.tryAgain")}
       >
-        <Text style={styles.retryButtonText}>Try again</Text>
+        <Text style={styles.retryButtonText}>{t("cases.tryAgain")}</Text>
       </TouchableOpacity>
     </View>
   ) : (
@@ -224,7 +226,7 @@ export default function CasesScreen() {
       {caseList.length === 0 ? (
         <Card style={styles.emptyCard}>
           <Ionicons name="shield-checkmark-outline" size={34} color={colors.teal} />
-          <Text style={styles.emptyTitle}>Nothing open</Text>
+          <Text style={styles.emptyTitle}>{t("cases.nothingOpen")}</Text>
           <Text style={styles.emptyBody}>
             You have not raised anything with your dealer. If something is not right
             with your car or with a visit, raise it here and a service manager sees it
@@ -271,7 +273,7 @@ export default function CasesScreen() {
       )}
 
       <Button
-        label="Raise a complaint"
+        label={t("cases.raise")}
         onPress={openForm}
         variant="secondary"
         style={styles.raiseButton}
@@ -286,13 +288,13 @@ export default function CasesScreen() {
   return (
     <View style={styles.screen}>
       <Header
-        title="Your cases"
-        subtitle="What you have raised with your dealer"
+        title={t("cases.title")}
+        subtitle={t("cases.subtitle")}
         right={
           <TouchableOpacity
             onPress={openForm}
             accessibilityRole="button"
-            accessibilityLabel="Raise a complaint"
+            accessibilityLabel={t("cases.raise")}
             hitSlop={8}
           >
             <Ionicons name="add-circle-outline" size={24} color={colors.teal} />
@@ -334,23 +336,23 @@ export default function CasesScreen() {
                 </Text>
               </Card>
               <Button
-                label="See the case"
+                label={t("cases.see")}
                 onPress={() => {
                   closeForm();
                   navigation.navigate("CaseDetail", { caseId: raised.id });
                 }}
                 style={styles.raiseButton}
               />
-              <Button label="Done" onPress={closeForm} variant="ghost" />
+              <Button label={t("cases.done")} onPress={closeForm} variant="ghost" />
             </ScrollView>
           ) : (
             <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-              <Text style={styles.fieldLabel}>What went wrong?</Text>
+              <Text style={styles.fieldLabel}>{t("cases.whatWrong")}</Text>
               <TextInput
                 style={styles.input}
                 value={title}
                 onChangeText={setTitle}
-                placeholder="A rattle from the front since the last service"
+                placeholder={t("cases.ph1")}
                 placeholderTextColor={colors.textFaint}
                 accessibilityLabel="What went wrong"
               />
@@ -362,7 +364,7 @@ export default function CasesScreen() {
                 style={[styles.input, styles.textArea]}
                 value={description}
                 onChangeText={setDescription}
-                placeholder="When it started, what it sounds like, who you spoke to…"
+                placeholder={t("cases.ph2")}
                 placeholderTextColor={colors.textFaint}
                 multiline
                 accessibilityLabel="Anything else we should know"
@@ -397,7 +399,7 @@ export default function CasesScreen() {
               {formError ? <Text style={styles.formError}>{formError}</Text> : null}
 
               <Button
-                label="Raise it"
+                label={t("cases.raiseIt")}
                 onPress={submit}
                 loading={submitting}
                 style={styles.raiseButton}

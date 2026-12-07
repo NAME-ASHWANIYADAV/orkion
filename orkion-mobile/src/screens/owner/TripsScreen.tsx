@@ -236,7 +236,7 @@ export default function TripsScreen() {
   if (!summary?.consent) {
     return (
       <View style={styles.flex}>
-        <Header title={t("privacy.insights")} subtitle="Off until you say yes" />
+        <Header title={t("privacy.insights")} subtitle={t("trips.offUntilYes")} />
         <ScrollView contentContainerStyle={styles.container}>
           <Card variant="highlight">
             <Text style={styles.h2}>{t("privacy.insights")}</Text>
@@ -269,7 +269,7 @@ export default function TripsScreen() {
             {summary?.message ? <Text style={styles.detail}>{summary.message}</Text> : null}
 
             <Button
-              label="Turn on driving insights"
+              label={t("trips.turnOn")}
               onPress={turnOn}
               loading={busy}
               style={styles.action}
@@ -285,7 +285,7 @@ export default function TripsScreen() {
 
   return (
     <View style={styles.flex}>
-      <Header title="Your drives" subtitle="The last seven days" />
+      <Header title={t("trips.title")} subtitle={t("trips.subtitle")} />
       <ScrollView
         contentContainerStyle={styles.container}
         refreshControl={
@@ -308,7 +308,7 @@ export default function TripsScreen() {
 
         {/* ------------------------------------------------ weekly summary */}
         <Card>
-          <Text style={styles.sectionTitle}>This week</Text>
+          <Text style={styles.sectionTitle}>{t("trips.thisWeek")}</Text>
           <Text style={styles.sectionSub}>
             {fmtDate(summary.from)} to {fmtDate(summary.to)} · {summary.trip_count ?? 0}{" "}
             {summary.trip_count === 1 ? "drive" : "drives"}
@@ -350,7 +350,7 @@ export default function TripsScreen() {
         </Card>
 
         {/* ----------------------------------------------------- the trips */}
-        <Text style={styles.listHeading}>Each drive</Text>
+        <Text style={styles.listHeading}>{t("trips.eachDrive")}</Text>
         {list.length === 0 ? (
           <Card>
             <Text style={styles.detail}>
@@ -402,7 +402,7 @@ export default function TripsScreen() {
 
         {/* -------------------------------------------------- simulate week */}
         <Card>
-          <Text style={styles.sectionTitle}>Simulate a week</Text>
+          <Text style={styles.sectionTitle}>{t("trips.simulate")}</Text>
           <Text style={styles.sectionSub}>
             Demo data, clearly marked as such. It writes a week of drives for the chosen profile so
             you can watch the service date move with them.
@@ -430,7 +430,7 @@ export default function TripsScreen() {
             {PROFILES.find((item) => item.key === profile)?.detail}
           </Text>
           <Button
-            label="Write a demo week"
+            label={t("trips.writeDemo")}
             variant="secondary"
             onPress={simulate}
             loading={simulating}
@@ -444,9 +444,9 @@ export default function TripsScreen() {
                 {fmtKm(simulated.total_km)}
               </Text>
               <View style={styles.compareHead}>
-                <Text style={[styles.compareCell, styles.compareLabel]}>How you drive</Text>
-                <Text style={[styles.compareCell, styles.compareHeadText]}>Before</Text>
-                <Text style={[styles.compareCell, styles.compareHeadText]}>After</Text>
+                <Text style={[styles.compareCell, styles.compareLabel]}>{t("trips.howYouDrive")}</Text>
+                <Text style={[styles.compareCell, styles.compareHeadText]}>{t("trips.before")}</Text>
+                <Text style={[styles.compareCell, styles.compareHeadText]}>{t("trips.after")}</Text>
               </View>
               {TWIN_ROWS.map((row) => (
                 <View key={row.key} style={styles.compareRow}>
@@ -466,13 +466,13 @@ export default function TripsScreen() {
 
         {/* ------------------------------------------------------- turn off */}
         <Card variant="danger">
-          <Text style={styles.sectionTitle}>Turn driving insights off</Text>
+          <Text style={styles.sectionTitle}>{t("trips.turnOffTitle")}</Text>
           <Text style={styles.sectionSub}>
             The drives we hold are deleted in the same request, and the figures above stop. You can
             turn it back on whenever you like; we start again from that day.
           </Text>
           <Button
-            label="Turn driving insights off"
+            label={t("trips.turnOffTitle")}
             variant="danger"
             onPress={turnOff}
             loading={busy}

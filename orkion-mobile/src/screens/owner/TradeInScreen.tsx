@@ -16,10 +16,12 @@ import Header from "@/components/Header";
 import Button from "@/components/Button";
 import Spinner from "@/components/Spinner";
 import WhyChip from "@/components/WhyChip";
+import { useI18n } from "@/i18n";
 import { colors, radius, spacing, typography } from "@/theme";
 import { fmtDate, fmtKm, fmtRupeeRange, fmtRupees } from "@/lib/format";
 
 export default function TradeInScreen() {
+  const { t } = useI18n();
   const [data, setData] = useState<TradeIn | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -79,7 +81,7 @@ export default function TradeInScreen() {
 
   return (
     <View style={styles.flex}>
-      <Header title="Trade-in" subtitle="What your car is worth today" />
+      <Header title={t("ti.title")} subtitle={t("ti.subtitle")} />
       <ScrollView
         contentContainerStyle={styles.container}
         refreshControl={
@@ -95,7 +97,7 @@ export default function TradeInScreen() {
       >
         {/* ---------- The value range ---------- */}
         <Card variant={data.open && !data.held ? "highlight" : "default"}>
-          <Text style={styles.label}>Estimated value</Text>
+          <Text style={styles.label}>{t("ti.estimated")}</Text>
           <Text style={styles.bigRange}>
             {fmtRupeeRange(data.value_low, data.value_high)}
           </Text>
@@ -131,14 +133,14 @@ export default function TradeInScreen() {
 
         {/* ---------- Equity, spelled out ---------- */}
         <Card>
-          <Text style={styles.sectionTitle}>Where you stand</Text>
+          <Text style={styles.sectionTitle}>{t("ti.whereStand")}</Text>
 
           <View style={styles.lineRow}>
-            <Text style={styles.lineLabel}>Car value, low end</Text>
+            <Text style={styles.lineLabel}>{t("ti.lowEnd")}</Text>
             <Text style={styles.lineValue}>{fmtRupees(data.value_low)}</Text>
           </View>
           <View style={styles.lineRow}>
-            <Text style={styles.lineLabel}>Left on your loan</Text>
+            <Text style={styles.lineLabel}>{t("ti.loanLeft")}</Text>
             <Text style={[styles.lineValue, { color: colors.textMuted }]}>
               {data.loan_payoff > 0
                 ? `− ${fmtRupees(data.loan_payoff)}`
@@ -149,7 +151,7 @@ export default function TradeInScreen() {
           <View style={styles.divider} />
 
           <View style={styles.lineRow}>
-            <Text style={[styles.lineLabel, styles.lineLabelStrong]}>Your equity</Text>
+            <Text style={[styles.lineLabel, styles.lineLabelStrong]}>{t("ti.equity")}</Text>
             <Text
               style={[
                 styles.lineValue,
@@ -178,7 +180,7 @@ export default function TradeInScreen() {
           <Card variant="danger">
             <View style={styles.row}>
               <Ionicons name="pause-circle-outline" size={20} color={colors.red} />
-              <Text style={styles.holdTitle}>Not being raised right now</Text>
+              <Text style={styles.holdTitle}>{t("ti.notRaised")}</Text>
             </View>
             <Text style={styles.holdBody}>
               {data.hold_reason ?? "A rule is holding this back."}
@@ -263,13 +265,13 @@ export default function TradeInScreen() {
             )}
 
             <Button
-              label="I'm interested"
+              label={t("ti.interested")}
               onPress={onInterested}
               loading={busy}
               style={{ marginTop: spacing.md }}
             />
             <Button
-              label="Not now"
+              label={t("ti.notNow")}
               variant="ghost"
               disabled={busy}
               onPress={onNotNow}

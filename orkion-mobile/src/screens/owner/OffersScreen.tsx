@@ -17,6 +17,7 @@ import Header from "@/components/Header";
 import Button from "@/components/Button";
 import Spinner from "@/components/Spinner";
 import WhyChip from "@/components/WhyChip";
+import { useI18n } from "@/i18n";
 import { colors, radius, spacing, typography } from "@/theme";
 import { fmtDate, fmtRupees } from "@/lib/format";
 
@@ -45,6 +46,7 @@ function iconFor(ruleCode: string | null): string {
 }
 
 export default function OffersScreen() {
+  const { t } = useI18n();
   const navigation = useNavigation<any>();
   const [data, setData] = useState<OffersResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -123,7 +125,7 @@ export default function OffersScreen() {
 
   return (
     <View style={styles.flex}>
-      <Header title="Offers" subtitle="One at a time, only when it fits" />
+      <Header title={t("offers.screenTitle")} subtitle={t("offers.subtitle")} />
       <ScrollView
         contentContainerStyle={styles.container}
         refreshControl={
@@ -158,7 +160,7 @@ export default function OffersScreen() {
 
             {accepted.outcome === "added_to_visit" && accepted.appointmentId ? (
               <Button
-                label="Open that visit"
+                label={t("offers.openVisit")}
                 variant="secondary"
                 onPress={() =>
                   navigation.navigate("Appointment", {
@@ -183,7 +185,7 @@ export default function OffersScreen() {
                   {accepted.paymentLink}
                 </Text>
                 <Button
-                  label="Open the payment link"
+                  label={t("offers.openPayment")}
                   onPress={() => openPaymentLink(accepted.paymentLink as string)}
                   style={{ marginTop: spacing.md }}
                 />
@@ -209,7 +211,7 @@ export default function OffersScreen() {
           <Card variant="danger">
             <View style={styles.row}>
               <Ionicons name="pause-circle-outline" size={20} color={colors.red} />
-              <Text style={styles.holdTitle}>Offers are on hold</Text>
+              <Text style={styles.holdTitle}>{t("offers.onHold")}</Text>
             </View>
             <Text style={styles.holdBody}>
               {data?.hold_reason ?? "A rule is holding offers back right now."}
@@ -233,7 +235,7 @@ export default function OffersScreen() {
           <Card>
             <View style={styles.row}>
               <Ionicons name="checkmark-done-outline" size={20} color={colors.teal} />
-              <Text style={styles.quietTitle}>Nothing to suggest today</Text>
+              <Text style={styles.quietTitle}>{t("offers.nothing")}</Text>
             </View>
             <Text style={styles.quietBody}>
               Nothing about your roads or the season ahead calls for anything right
@@ -279,13 +281,13 @@ export default function OffersScreen() {
             <WhyChip decisionId={offer.decision_id} />
 
             <Button
-              label="Add to my next visit"
+              label={t("offers.addToVisit")}
               onPress={() => onAccept(offer)}
               loading={busy}
               style={{ marginTop: spacing.md }}
             />
             <Button
-              label="Not for me"
+              label={t("offers.notForMe")}
               variant="ghost"
               disabled={busy}
               onPress={() => onDecline(offer)}

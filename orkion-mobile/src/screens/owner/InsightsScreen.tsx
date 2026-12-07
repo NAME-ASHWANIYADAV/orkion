@@ -68,7 +68,7 @@ export default function InsightsScreen() {
 
   return (
     <View style={styles.flex}>
-      <Header title="Insights" subtitle="What we know, and where it comes from" />
+      <Header title={t("ins.title")} subtitle={t("ins.subtitle")} />
       <ScrollView
         contentContainerStyle={styles.container}
         refreshControl={
@@ -94,7 +94,7 @@ export default function InsightsScreen() {
               because none of it is being held.
             </Text>
             <Button
-              label="Read what it collects"
+              label={t("ins.readCollects")}
               variant="secondary"
               onPress={() => navigation.navigate("Trips")}
               style={styles.action}
@@ -102,7 +102,7 @@ export default function InsightsScreen() {
           </Card>
         ) : (
           <Card>
-            <Text style={styles.sectionTitle}>Your week</Text>
+            <Text style={styles.sectionTitle}>{t("ins.yourWeek")}</Text>
             <Text style={styles.sectionSub}>
               {fmtDate(summary?.from)} to {fmtDate(summary?.to)} · {summary?.trip_count ?? 0}{" "}
               {summary?.trip_count === 1 ? "drive" : "drives"} summarised on your phone
@@ -149,7 +149,7 @@ export default function InsightsScreen() {
             ) : null}
 
             <Button
-              label="See each drive"
+              label={t("ins.seeEachDrive")}
               variant="secondary"
               onPress={() => navigation.navigate("Trips")}
               style={styles.action}
@@ -185,7 +185,7 @@ export default function InsightsScreen() {
           </Card>
         ) : (
           <Card>
-            <Text style={styles.sectionTitle}>Care for the season</Text>
+            <Text style={styles.sectionTitle}>{t("ins.season")}</Text>
             <Text style={styles.detail}>
               {city
                 ? `No seasonal advice for ${city} right now.`
@@ -196,13 +196,13 @@ export default function InsightsScreen() {
 
         {/* ------------------------------------------------- what wears out */}
         <Card>
-          <Text style={styles.sectionTitle}>What wears next</Text>
+          <Text style={styles.sectionTitle}>{t("ins.wearsNext")}</Text>
           <Text style={styles.detail}>
             Brakes, tyres, fluids and the rest sit on the car profile, each with the reading it was
             last measured from.
           </Text>
           <Button
-            label="See the full car profile"
+            label={t("ins.fullProfile")}
             variant="secondary"
             onPress={() => navigation.navigate("VehicleProfile")}
             style={styles.action}

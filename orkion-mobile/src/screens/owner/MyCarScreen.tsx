@@ -31,6 +31,7 @@ import Header from "@/components/Header";
 import ServerBanner from "@/components/ServerBanner";
 import WhyChip from "@/components/WhyChip";
 import { fmtDate, fmtKm, fmtLabel, fmtRange, fmtRelative, fmtTime } from "@/lib/format";
+import { useI18n } from "@/i18n";
 import { colors, radius, spacing, typography } from "@/theme";
 
 /** Rows that are only worth a line when the server actually has the value. */
@@ -57,6 +58,7 @@ function detailRows(vehicle: VehicleDetail): Array<{ label: string; value: strin
 }
 
 export default function MyCarScreen() {
+  const { t } = useI18n();
   const route = useRoute();
   const navigation = useNavigation<any>();
   const routeVehicleId = (route.params as { vehicleId?: string } | undefined)?.vehicleId;
@@ -179,7 +181,7 @@ export default function MyCarScreen() {
       if (vehicle && list[0] && list[0].id !== vehicle.id) {
         return (
           <Card>
-            <Text style={styles.cardTitle}>Next service</Text>
+            <Text style={styles.cardTitle}>{t("car.nextService")}</Text>
             <Text style={styles.bodyText}>
               We work out the service plan for your newest car. Pick it above to see when
               its next visit is due.
@@ -208,7 +210,7 @@ export default function MyCarScreen() {
       >
         <Card variant={due.overdue ? "danger" : "highlight"}>
           <View style={styles.cardHead}>
-            <Text style={styles.cardTitle}>Next service</Text>
+            <Text style={styles.cardTitle}>{t("car.nextService")}</Text>
             <View
               style={[
                 styles.pill,
@@ -324,7 +326,7 @@ export default function MyCarScreen() {
 
         {failure ? (
           <Card variant="danger">
-            <Text style={styles.cardTitle}>We could not load your car</Text>
+            <Text style={styles.cardTitle}>{t("car.loadFail")}</Text>
             <Text style={styles.bodyText}>{failure}</Text>
             <TouchableOpacity
               style={styles.retryBtn}
@@ -334,14 +336,14 @@ export default function MyCarScreen() {
               accessibilityLabel="Try loading your car again"
             >
               <Ionicons name="refresh" size={15} color={colors.teal} />
-              <Text style={styles.retryText}>Try again</Text>
+              <Text style={styles.retryText}>{t("cases.tryAgain")}</Text>
             </TouchableOpacity>
           </Card>
         ) : null}
 
         {nothingYet ? (
           <Card>
-            <Text style={styles.cardTitle}>No car on your account yet</Text>
+            <Text style={styles.cardTitle}>{t("car.none")}</Text>
             <Text style={styles.bodyText}>
               When your dealer hands a car over, it appears here with its papers, its
               warranty and its service plan. Nothing is missing on your side.
@@ -389,7 +391,7 @@ export default function MyCarScreen() {
           <>
             {/* The odometer, and whether it is a reading or an estimate. */}
             <Card>
-              <Text style={styles.cardTitle}>Odometer</Text>
+              <Text style={styles.cardTitle}>{t("car.odometer")}</Text>
               {due ? (
                 <>
                   <Text style={styles.bigLine}>{fmtKm(due.odometer_km)}</Text>
@@ -426,7 +428,7 @@ export default function MyCarScreen() {
             {/* Who looks after it. */}
             {store ? (
               <Card>
-                <Text style={styles.cardTitle}>Looked after by</Text>
+                <Text style={styles.cardTitle}>{t("car.lookedAfter")}</Text>
                 <Text style={styles.bigLineSmall}>{store.name}</Text>
                 {store.address || store.city ? (
                   <Text style={styles.bodyText}>
@@ -443,7 +445,7 @@ export default function MyCarScreen() {
 
             {/* The car's own facts. */}
             <Card>
-              <Text style={styles.cardTitle}>The car</Text>
+              <Text style={styles.cardTitle}>{t("car.theCar")}</Text>
               {detailRows(vehicle).map((row) => (
                 <View key={row.label} style={styles.infoRow}>
                   <Text style={styles.infoKey}>{row.label}</Text>

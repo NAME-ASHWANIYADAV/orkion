@@ -27,6 +27,7 @@ import Header from "@/components/Header";
 import Spinner from "@/components/Spinner";
 import WhyChip from "@/components/WhyChip";
 import { fmtDate, fmtKm, fmtLabel, fmtRange, fmtRelative } from "@/lib/format";
+import { useI18n } from "@/i18n";
 import { colors, radius, spacing, typography } from "@/theme";
 
 const KIND_META: Record<string, { icon: string; color: string; label: string }> = {
@@ -93,6 +94,7 @@ function reasonParts(reason: string): { text: string; ruleIds: string[] } {
 }
 
 export default function TimelineScreen() {
+  const { t } = useI18n();
   const navigation = useNavigation<any>();
   const [items, setItems] = useState<TimelineItem[]>([]);
   const [due, setDue] = useState<ServiceDue | null>(null);
@@ -296,7 +298,7 @@ export default function TimelineScreen() {
 
   return (
     <View style={styles.flex}>
-      <Header title="Your next 12 months" subtitle="One plan, not separate messages" />
+      <Header title={t("timeline.title")} subtitle={t("timeline.subtitle")} />
       <ScrollView
         style={styles.flex}
         contentContainerStyle={styles.container}
@@ -313,7 +315,7 @@ export default function TimelineScreen() {
         }
       >
         <View style={styles.spanCard}>
-          <Text style={styles.spanLabel}>Covering</Text>
+          <Text style={styles.spanLabel}>{t("timeline.covering")}</Text>
           <Text style={styles.spanValue}>{span}</Text>
           {due ? (
             <Text style={styles.spanSub}>

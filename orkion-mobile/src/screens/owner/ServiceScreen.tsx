@@ -266,7 +266,7 @@ export default function ServiceScreen() {
         {/* The store this booking is at, with directions. */}
         {store ? (
           <Card style={styles.block}>
-            <Text style={styles.label}>Your service centre</Text>
+            <Text style={styles.label}>{t("service.centre")}</Text>
             <Text style={styles.storeName}>{store.name}</Text>
             {store.address ? <Text style={styles.body}>{store.address}</Text> : null}
             {store.city ? <Text style={styles.muted}>{store.city}</Text> : null}
@@ -287,7 +287,7 @@ export default function ServiceScreen() {
         {/* Which car, when there is more than one. */}
         {vehicleList.length > 1 ? (
           <View style={styles.block}>
-            <Text style={styles.sectionTitle}>Which car</Text>
+            <Text style={styles.sectionTitle}>{t("service.whichCar")}</Text>
             {vehicleList.map((v) => {
               const active = v.id === vehicleId;
               return (
@@ -315,7 +315,7 @@ export default function ServiceScreen() {
 
         {/* What kind of visit. */}
         <View style={styles.block}>
-          <Text style={styles.sectionTitle}>What do you need</Text>
+          <Text style={styles.sectionTitle}>{t("service.whatNeed")}</Text>
           {SERVICE_TYPES.map((s) => {
             const active = s.key === serviceType;
             return (
@@ -366,11 +366,11 @@ export default function ServiceScreen() {
         </View>
 
         <View style={styles.block}>
-          <Text style={styles.sectionTitle}>Anything we should know</Text>
+          <Text style={styles.sectionTitle}>{t("service.anything")}</Text>
           <TextInput
             value={notes}
             onChangeText={setNotes}
-            placeholder="A noise, a warning light, or a request. Optional."
+            placeholder={t("service.notePlaceholder")}
             placeholderTextColor={colors.textFaint}
             multiline
             style={styles.input}
@@ -381,7 +381,7 @@ export default function ServiceScreen() {
         {/* The confirmation, with what the tier earns on this visit. */}
         {selectedVehicle && selectedSlot ? (
           <Card variant="highlight" style={styles.block}>
-            <Text style={styles.sectionTitle}>Before you confirm</Text>
+            <Text style={styles.sectionTitle}>{t("service.beforeConfirm")}</Text>
             {[
               ["Car", vehicleLabel(selectedVehicle)],
               ["Service", typeMeta?.label ?? fmtLabel(serviceType)],
@@ -427,7 +427,7 @@ export default function ServiceScreen() {
             </Text>
             {clash.appointmentId ? (
               <Button
-                label="Open that booking"
+                label={t("service.openBooking")}
                 onPress={() =>
                   navigation.navigate("Appointment", { appointmentId: clash.appointmentId })
                 }
@@ -443,18 +443,18 @@ export default function ServiceScreen() {
         ) : null}
 
         <Button
-          label="Confirm booking"
+          label={t("service.confirm")}
           onPress={book}
           loading={submitting}
           disabled={!selectedVehicle || !selectedSlot}
           style={styles.block}
         />
         {!selectedSlot ? (
-          <Text style={styles.muted}>Pick a day and a time to confirm.</Text>
+          <Text style={styles.muted}>{t("service.pickDay")}</Text>
         ) : null}
 
         {/* Your bookings. Tapping one opens it instead of starting over. */}
-        <Text style={[styles.sectionTitle, styles.listTitle]}>Your bookings</Text>
+        <Text style={[styles.sectionTitle, styles.listTitle]}>{t("service.yourBookings")}</Text>
         {appointments.length === 0 ? (
           <Card>
             <Text style={styles.muted}>

@@ -15,6 +15,7 @@ import type { LedgerEntry, LoyaltyData } from "@/api";
 import Card from "@/components/Card";
 import Header from "@/components/Header";
 import Spinner from "@/components/Spinner";
+import { useI18n } from "@/i18n";
 import { colors, radius, spacing, typography } from "@/theme";
 import { fmtDate, fmtLabel } from "@/lib/format";
 
@@ -44,6 +45,7 @@ interface BenefitsData {
 }
 
 export default function LoyaltyScreen() {
+  const { t } = useI18n();
   const navigation = useNavigation<any>();
   const [me, setMe] = useState<LoyaltyData | null>(null);
   const [ledger, setLedger] = useState<LedgerData | null>(null);
@@ -85,8 +87,8 @@ export default function LoyaltyScreen() {
   return (
     <View style={styles.flex}>
       <Header
-        title="Loyalty"
-        subtitle="Every point, where it came from"
+        title={t("loy.title")}
+        subtitle={t("loy.subtitle")}
         showBack={false}
       />
       <ScrollView
@@ -120,14 +122,14 @@ export default function LoyaltyScreen() {
               <Text style={styles.statVal}>
                 {me.lifetime_points.toLocaleString("en-IN")}
               </Text>
-              <Text style={styles.statKey}>Lifetime</Text>
+              <Text style={styles.statKey}>{t("loy.lifetime")}</Text>
             </View>
             <View style={styles.statDivider} />
             <View style={styles.stat}>
               <Text style={styles.statVal}>
                 {me.points_last_12_months.toLocaleString("en-IN")}
               </Text>
-              <Text style={styles.statKey}>Last 12 months</Text>
+              <Text style={styles.statKey}>{t("loy.last12")}</Text>
             </View>
           </View>
 
@@ -170,7 +172,7 @@ export default function LoyaltyScreen() {
         {/* ---------- The ledger: every point traceable ---------- */}
         <Card>
           <View style={styles.sectionHead}>
-            <Text style={styles.sectionTitle}>Your points, line by line</Text>
+            <Text style={styles.sectionTitle}>{t("loy.lineByLine")}</Text>
             {ledger ? (
               <Text style={styles.sectionCount}>
                 {ledger.count} {ledger.count === 1 ? "entry" : "entries"}
@@ -184,14 +186,14 @@ export default function LoyaltyScreen() {
                 <Text style={[styles.totalVal, { color: colors.teal }]}>
                   +{ledger.earned.toLocaleString("en-IN")}
                 </Text>
-                <Text style={styles.totalKey}>Earned</Text>
+                <Text style={styles.totalKey}>{t("loy.earned")}</Text>
               </View>
               <View style={styles.statDivider} />
               <View style={styles.total}>
                 <Text style={[styles.totalVal, { color: colors.orange }]}>
                   −{ledger.spent.toLocaleString("en-IN")}
                 </Text>
-                <Text style={styles.totalKey}>Spent</Text>
+                <Text style={styles.totalKey}>{t("loy.spent")}</Text>
               </View>
             </View>
           ) : null}
@@ -229,7 +231,7 @@ export default function LoyaltyScreen() {
         {/* ---------- How you earn ---------- */}
         {ledger?.earn_rules?.length ? (
           <Card>
-            <Text style={styles.sectionTitle}>How you earn</Text>
+            <Text style={styles.sectionTitle}>{t("loy.howEarn")}</Text>
             {ledger.earn_rules.map((rule) => (
               <View key={rule.event_type} style={styles.ruleRow}>
                 <Ionicons name="add-circle-outline" size={16} color={colors.teal} />
@@ -275,7 +277,7 @@ export default function LoyaltyScreen() {
             <View style={styles.rewardsRow}>
               <Ionicons name="gift-outline" size={22} color={colors.teal} />
               <View style={{ flex: 1 }}>
-                <Text style={styles.rewardsTitle}>Spend your points</Text>
+                <Text style={styles.rewardsTitle}>{t("loy.spendPoints")}</Text>
                 <Text style={styles.rewardsBody}>
                   The rewards catalogue, and the vouchers you already hold.
                 </Text>

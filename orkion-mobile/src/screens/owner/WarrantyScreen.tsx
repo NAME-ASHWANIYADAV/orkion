@@ -15,6 +15,7 @@ import Card from "@/components/Card";
 import Header from "@/components/Header";
 import Button from "@/components/Button";
 import Spinner from "@/components/Spinner";
+import { useI18n } from "@/i18n";
 import { colors, radius, spacing, typography } from "@/theme";
 import { fmtDate, fmtKm, fmtRupees } from "@/lib/format";
 
@@ -31,6 +32,7 @@ const LIMIT_WORD: Record<string, string> = {
 };
 
 export default function WarrantyScreen() {
+  const { t } = useI18n();
   const [data, setData] = useState<WarrantyStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -65,7 +67,7 @@ export default function WarrantyScreen() {
 
   return (
     <View style={styles.flex}>
-      <Header title="Warranty" subtitle="What is covered, and until when" />
+      <Header title={t("warr.title")} subtitle={t("warr.subtitle")} />
       <ScrollView
         contentContainerStyle={styles.container}
         refreshControl={
@@ -95,7 +97,7 @@ export default function WarrantyScreen() {
                   {limitWord ? `, because ${limitWord} runs out first` : ""}
                 </Text>
               ) : (
-                <Text style={styles.statusSub}>Cover has ended on this car</Text>
+                <Text style={styles.statusSub}>{t("warr.ended")}</Text>
               )}
             </View>
           </View>
@@ -103,7 +105,7 @@ export default function WarrantyScreen() {
 
         {/* ---------- Two limits, side by side ---------- */}
         <Card>
-          <Text style={styles.sectionTitle}>Two limits, whichever comes first</Text>
+          <Text style={styles.sectionTitle}>{t("warr.twoLimits")}</Text>
 
           <View style={styles.twoUp}>
             <View
@@ -112,7 +114,7 @@ export default function WarrantyScreen() {
                 data.limited_by === "time" && styles.sideFirst,
               ]}
             >
-              <Text style={styles.sideLabel}>By date</Text>
+              <Text style={styles.sideLabel}>{t("warr.byDate")}</Text>
               <Text style={styles.sideValue}>{fmtDate(data.expiry_date)}</Text>
               <Text style={styles.sideNote}>
                 {data.days_remaining !== null
@@ -122,7 +124,7 @@ export default function WarrantyScreen() {
                   : "No date on file"}
               </Text>
               {data.limited_by === "time" ? (
-                <Text style={styles.firstTag}>Reached first</Text>
+                <Text style={styles.firstTag}>{t("warr.reachedFirst")}</Text>
               ) : null}
             </View>
 
@@ -132,7 +134,7 @@ export default function WarrantyScreen() {
                 data.limited_by === "distance" && styles.sideFirst,
               ]}
             >
-              <Text style={styles.sideLabel}>By distance</Text>
+              <Text style={styles.sideLabel}>{t("warr.byDistance")}</Text>
               <Text style={styles.sideValue}>{fmtKm(data.distance_limit_km)}</Text>
               <Text style={styles.sideNote}>
                 {data.km_remaining !== null
@@ -142,7 +144,7 @@ export default function WarrantyScreen() {
                   : "No limit on file"}
               </Text>
               {data.limited_by === "distance" ? (
-                <Text style={styles.firstTag}>Reached first</Text>
+                <Text style={styles.firstTag}>{t("warr.reachedFirst")}</Text>
               ) : null}
             </View>
           </View>
@@ -181,7 +183,7 @@ export default function WarrantyScreen() {
         {/* ---------- Covered ---------- */}
         {data.covered?.length ? (
           <Card>
-            <Text style={styles.sectionTitle}>Covered</Text>
+            <Text style={styles.sectionTitle}>{t("warr.covered")}</Text>
             {data.covered.map((item) => (
               <View key={item} style={styles.listRow}>
                 <Ionicons name="checkmark-circle" size={16} color={colors.green} />
@@ -194,7 +196,7 @@ export default function WarrantyScreen() {
         {/* ---------- Not covered ---------- */}
         {data.not_covered?.length ? (
           <Card>
-            <Text style={styles.sectionTitle}>Not covered</Text>
+            <Text style={styles.sectionTitle}>{t("warr.notCovered")}</Text>
             {data.not_covered.map((item) => (
               <View key={item} style={styles.listRow}>
                 <Ionicons name="close-circle" size={16} color={colors.textFaint} />
@@ -229,7 +231,7 @@ export default function WarrantyScreen() {
               </View>
             ))}
             <Button
-              label="Talk to an advisor"
+              label={t("warr.talkAdvisor")}
               variant="secondary"
               onPress={() =>
                 Alert.alert(

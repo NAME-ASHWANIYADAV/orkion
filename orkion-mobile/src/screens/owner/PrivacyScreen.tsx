@@ -168,12 +168,12 @@ export default function PrivacyScreen() {
     const anonymisedRows = Object.keys(deleted.anonymised ?? {});
     return (
       <View style={styles.flex}>
-        <Header title="Your data is deleted" showBack={false} />
+        <Header title={t("privacy.deletedTitle")} showBack={false} />
         <ScrollView contentContainerStyle={styles.container}>
           <Card>
-            <Text style={styles.sectionTitle}>Deleted</Text>
+            <Text style={styles.sectionTitle}>{t("privacy.deleted")}</Text>
             {deletedRows.length === 0 ? (
-              <Text style={styles.detail}>Nothing was being held.</Text>
+              <Text style={styles.detail}>{t("privacy.nothingHeld")}</Text>
             ) : (
               deletedRows.map((key) => (
                 <View key={key} style={styles.kvRow}>
@@ -185,7 +185,7 @@ export default function PrivacyScreen() {
           </Card>
 
           <Card>
-            <Text style={styles.sectionTitle}>Anonymised</Text>
+            <Text style={styles.sectionTitle}>{t("privacy.anonymised")}</Text>
             <Text style={styles.sectionSub}>
               These rows stay so records do not break, with your details written out of them.
             </Text>
@@ -203,7 +203,7 @@ export default function PrivacyScreen() {
           </Card>
 
           <Card>
-            <Text style={styles.sectionTitle}>Kept, because the law requires it</Text>
+            <Text style={styles.sectionTitle}>{t("privacy.lawKept")}</Text>
             {(deleted.kept ?? []).map((item) => (
               <View key={item.what} style={styles.keptRow}>
                 <Text style={styles.rowTitle}>{item.label}</Text>
@@ -214,7 +214,7 @@ export default function PrivacyScreen() {
 
           {deleted.message ? <Text style={styles.detail}>{deleted.message}</Text> : null}
 
-          <Button label="Sign out" onPress={finishDeletion} />
+          <Button label={t("privacy.signOut")} onPress={finishDeletion} />
         </ScrollView>
       </View>
     );
@@ -224,7 +224,7 @@ export default function PrivacyScreen() {
 
   return (
     <View style={styles.flex}>
-      <Header title={t("privacy.title")} subtitle="What we sent, why, and what we hold" />
+      <Header title={t("privacy.title")} subtitle={t("privacy.subtitle")} />
       <ScrollView contentContainerStyle={styles.container}>
         {/* ------------------------------------------- messages this month */}
         <Card>
@@ -238,7 +238,7 @@ export default function PrivacyScreen() {
                 </Text>
               </View>
               {Object.keys(counts.by_channel ?? {}).length === 0 ? (
-                <Text style={styles.detail}>Nothing has gone out to you this month.</Text>
+                <Text style={styles.detail}>{t("privacy.noneOut")}</Text>
               ) : (
                 Object.keys(counts.by_channel).map((channel) => (
                   <View key={channel} style={styles.kvRow}>
@@ -257,13 +257,13 @@ export default function PrivacyScreen() {
               </View>
             </>
           ) : (
-            <Text style={styles.detail}>The message count could not be read.</Text>
+            <Text style={styles.detail}>{t("privacy.countFail")}</Text>
           )}
         </Card>
 
         {/* ---------------------------------------------- why you saw them */}
         <Card>
-          <Text style={styles.sectionTitle}>Why you saw things</Text>
+          <Text style={styles.sectionTitle}>{t("privacy.whySaw")}</Text>
           <Text style={styles.sectionSub}>
             Every message, offer and silence is written down with its reason. Tap one to see the
             facts behind it.
@@ -300,13 +300,13 @@ export default function PrivacyScreen() {
 
         {/* --------------------------------------------- consent history */}
         <Card>
-          <Text style={styles.sectionTitle}>Consent history</Text>
+          <Text style={styles.sectionTitle}>{t("privacy.consentHistory")}</Text>
           <Text style={styles.sectionSub}>
             This record is append-only: withdrawing consent adds a new row and never rewrites an old
             one.
           </Text>
           {(ledger?.entries ?? []).length === 0 ? (
-            <Text style={styles.detail}>Nothing recorded yet.</Text>
+            <Text style={styles.detail}>{t("privacy.nothingYet")}</Text>
           ) : (
             (ledger?.entries ?? []).map((entry) => (
               <View key={entry.id} style={styles.ledgerRow}>
@@ -335,7 +335,7 @@ export default function PrivacyScreen() {
 
         {/* ---------------------------------------------------- export */}
         <Card>
-          <Text style={styles.sectionTitle}>Export my data</Text>
+          <Text style={styles.sectionTitle}>{t("privacy.export")}</Text>
           <Text style={styles.sectionSub}>
             This is the full record ORKION holds on you, section by section.
           </Text>
@@ -364,7 +364,7 @@ export default function PrivacyScreen() {
             contact details are anonymised. Repair orders, invoices and consent records the dealer
             must keep by law stay, and the next screen says exactly which.
           </Text>
-          <Text style={styles.sectionSub}>Type DELETE to enable the button.</Text>
+          <Text style={styles.sectionSub}>{t("privacy.typeDelete")}</Text>
           <TextInput
             value={confirmText}
             onChangeText={setConfirmText}
@@ -376,7 +376,7 @@ export default function PrivacyScreen() {
             accessibilityLabel="Type DELETE to confirm"
           />
           <Button
-            label="Delete my data"
+            label={t("privacy.deleteBtn")}
             variant="danger"
             disabled={!deleteReady}
             loading={deleting}
@@ -405,7 +405,7 @@ export default function PrivacyScreen() {
                   {fmtDate(why.created_at)} · {fmtRelative(why.created_at)}
                 </Text>
 
-                <Text style={styles.sheetLabel}>Reasons</Text>
+                <Text style={styles.sheetLabel}>{t("privacy.reasons")}</Text>
                 {(why.reasons ?? []).map((reason, index) => (
                   <Text key={`reason-${index}`} style={styles.reason}>
                     • {reason}
@@ -414,7 +414,7 @@ export default function PrivacyScreen() {
 
                 {factLines(why.facts ?? {}).length > 0 ? (
                   <>
-                    <Text style={styles.sheetLabel}>The facts behind it</Text>
+                    <Text style={styles.sheetLabel}>{t("privacy.facts")}</Text>
                     {factLines(why.facts).map((fact) => (
                       <View key={fact.key} style={styles.kvRow}>
                         <Text style={styles.kvKey}>{fact.key}</Text>

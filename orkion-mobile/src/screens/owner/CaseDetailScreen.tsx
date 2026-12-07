@@ -28,6 +28,7 @@ import Card from "@/components/Card";
 import Header from "@/components/Header";
 import ServerBanner from "@/components/ServerBanner";
 import { fmtDate, fmtLabel, fmtRelative, fmtTime } from "@/lib/format";
+import { useI18n } from "@/i18n";
 import { colors, radius, spacing, typography } from "@/theme";
 
 /* ------------------------------------------------------------------ shapes */
@@ -137,6 +138,7 @@ function confirmFixed(caseId: string, note?: string): Promise<CaseRecord> {
 /* ------------------------------------------------------------------ screen */
 
 export default function CaseDetailScreen() {
+  const { t } = useI18n();
   const navigation = useNavigation<any>();
   const route = useRoute<any>();
   const caseId: string | undefined = route.params?.caseId;
@@ -220,11 +222,11 @@ export default function CaseDetailScreen() {
   if (loading) {
     return (
       <View style={styles.screen}>
-        <Header title="Your case" />
+        <Header title={t("case.title")} />
         <ServerBanner />
         <View style={styles.centre}>
           <ActivityIndicator color={colors.teal} />
-          <Text style={styles.centreText}>Opening the case</Text>
+          <Text style={styles.centreText}>{t("case.opening")}</Text>
         </View>
       </View>
     );
@@ -233,13 +235,13 @@ export default function CaseDetailScreen() {
   if (missing || (!detail && !error)) {
     return (
       <View style={styles.screen}>
-        <Header title="Your case" />
+        <Header title={t("case.title")} />
         <View style={styles.centre}>
           <Ionicons name="file-tray-outline" size={34} color={colors.textFaint} />
           <Text style={styles.centreText}>
             There is nothing here yet. This case may have been closed and cleared.
           </Text>
-          <Button label="Back to your cases" onPress={() => navigation.goBack()} variant="secondary" />
+          <Button label={t("case.back")} onPress={() => navigation.goBack()} variant="secondary" />
         </View>
       </View>
     );
@@ -248,7 +250,7 @@ export default function CaseDetailScreen() {
   if (error || !detail) {
     return (
       <View style={styles.screen}>
-        <Header title="Your case" />
+        <Header title={t("case.title")} />
         <ServerBanner />
         <View style={styles.centre}>
           <Ionicons name="cloud-offline-outline" size={34} color={colors.textFaint} />
@@ -257,9 +259,9 @@ export default function CaseDetailScreen() {
             onPress={() => load("first")}
             style={styles.retryButton}
             accessibilityRole="button"
-            accessibilityLabel="Try again"
+            accessibilityLabel={t("cases.tryAgain")}
           >
-            <Text style={styles.retryButtonText}>Try again</Text>
+            <Text style={styles.retryButtonText}>{t("cases.tryAgain")}</Text>
           </TouchableOpacity>
         </View>
       </View>
@@ -275,7 +277,7 @@ export default function CaseDetailScreen() {
       style={styles.screen}
       behavior={Platform.OS === "ios" ? "padding" : undefined}
     >
-      <Header title="Your case" subtitle={TYPE_WORDS[detail.case_type ?? ""] ?? undefined} />
+      <Header title={t("case.title")} subtitle={TYPE_WORDS[detail.case_type ?? ""] ?? undefined} />
       <ServerBanner />
 
       <ScrollView
@@ -325,20 +327,20 @@ export default function CaseDetailScreen() {
               style={styles.input}
               value={note}
               onChangeText={setNote}
-              placeholder="Anything to add? (optional)"
+              placeholder={t("case.notePh")}
               placeholderTextColor={colors.textFaint}
               multiline
               accessibilityLabel="Anything to add"
             />
             {confirmError ? <Text style={styles.errorText}>{confirmError}</Text> : null}
             <Button
-              label="Yes, it's fixed"
+              label={t("case.fixed")}
               onPress={onConfirm}
               loading={confirming}
               style={styles.promptButton}
             />
             <Button
-              label="Not yet"
+              label={t("case.notYet")}
               onPress={() => setPromptHidden(true)}
               variant="ghost"
             />
@@ -359,7 +361,7 @@ export default function CaseDetailScreen() {
 
         {appointment ? (
           <Card style={styles.block}>
-            <Text style={styles.sectionLabel}>Your booking for this</Text>
+            <Text style={styles.sectionLabel}>{t("case.booking")}</Text>
             <Text style={styles.bookingDate}>
               {fmtDate(appointment.date)}
               {appointment.time ? ` at ${fmtTime(appointment.time)}` : ""}
@@ -379,7 +381,7 @@ export default function CaseDetailScreen() {
               </View>
             ) : null}
             <Button
-              label="See the booking"
+              label={t("case.seeBooking")}
               onPress={() =>
                 appointment.appointment_id
                   ? navigation.navigate("Appointment", {
@@ -394,7 +396,7 @@ export default function CaseDetailScreen() {
         ) : null}
 
         <Card style={styles.block}>
-          <Text style={styles.sectionLabel}>What has happened</Text>
+          <Text style={styles.sectionLabel}>{t("case.whatHappened")}</Text>
           {detail.events.length === 0 ? (
             <Text style={styles.meta}>
               Nothing has moved yet. The first update will show here.
