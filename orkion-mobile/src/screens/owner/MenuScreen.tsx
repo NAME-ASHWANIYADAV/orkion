@@ -22,10 +22,13 @@ import { useFocusEffect, useNavigation } from "@react-navigation/native";
 import { Ionicons } from "@expo/vector-icons";
 import { clearTokens, documents, journey, owner } from "@/api";
 import type { JourneyHome, OwnerProfile } from "@/api";
+import { useI18n } from "@/i18n";
 import { colors, radius, spacing, typography } from "@/theme";
 
 interface Row {
   label: string;
+  /** The string table key; `label` stays as the English fallback and the id. */
+  tkey: string;
   icon: string;
   screen?: string;
   badge?: number;
@@ -33,39 +36,40 @@ interface Row {
   action?: "sign-out";
 }
 
-const GROUPS: Array<{ title: string; rows: Row[] }> = [
+const GROUPS: Array<{ title: string; tkey: string; rows: Row[] }> = [
   {
-    title: "Overview",
+    title: "Overview", tkey: "menu.group.overview",
     rows: [
-      { label: "My car", icon: "cube-outline", screen: "VehicleProfile" },
-      { label: "Health report", icon: "heart-outline", screen: "VehicleProfile" },
-      { label: "Driving insights", icon: "pulse-outline", screen: "Trips" },
+      { label: "My car", tkey: "menu.myCar", icon: "cube-outline", screen: "VehicleProfile" },
+      { label: "Health report", tkey: "menu.health", icon: "heart-outline", screen: "VehicleProfile" },
+      { label: "Driving insights", tkey: "menu.insights", icon: "pulse-outline", screen: "Trips" },
     ],
   },
   {
-    title: "Ownership",
+    title: "Ownership", tkey: "menu.group.ownership",
     rows: [
-      { label: "Service & bookings", icon: "construct-outline", screen: "Service" },
-      { label: "12-month plan", icon: "calendar-outline", screen: "Timeline" },
-      { label: "Glovebox", icon: "document-text-outline", screen: "Documents" },
-      { label: "Warranty", icon: "shield-checkmark-outline", screen: "Warranty" },
-      { label: "Trade-in value", icon: "trending-up-outline", screen: "TradeIn" },
+      { label: "Service & bookings", tkey: "menu.service", icon: "construct-outline", screen: "Service" },
+      { label: "12-month plan", tkey: "menu.plan", icon: "calendar-outline", screen: "Timeline" },
+      { label: "Glovebox", tkey: "menu.glovebox", icon: "document-text-outline", screen: "Documents" },
+      { label: "Warranty", tkey: "menu.warranty", icon: "shield-checkmark-outline", screen: "Warranty" },
+      { label: "Trade-in value", tkey: "menu.tradeIn", icon: "trending-up-outline", screen: "TradeIn" },
     ],
   },
   {
-    title: "Rewards & help",
+    title: "Rewards & help", tkey: "menu.group.rewards",
     rows: [
-      { label: "Loyalty & rewards", icon: "gift-outline", screen: "Rewards" },
-      { label: "Offers", icon: "pricetag-outline", screen: "Offers" },
-      { label: "Ask ORKION", icon: "sparkles-outline", screen: "Chat", tag: "AI" },
-      { label: "Support cases", icon: "chatbox-ellipses-outline", screen: "Cases" },
-      { label: "Preferences & privacy", icon: "settings-outline", screen: "Preferences" },
+      { label: "Loyalty & rewards", tkey: "menu.loyalty", icon: "gift-outline", screen: "Rewards" },
+      { label: "Offers", tkey: "menu.offers", icon: "pricetag-outline", screen: "Offers" },
+      { label: "Ask ORKION", tkey: "menu.ask", icon: "sparkles-outline", screen: "Chat", tag: "AI" },
+      { label: "Support cases", tkey: "menu.cases", icon: "chatbox-ellipses-outline", screen: "Cases" },
+      { label: "Preferences & privacy", tkey: "menu.preferences", icon: "settings-outline", screen: "Preferences" },
     ],
   },
 ];
 
 export default function MenuScreen() {
   const navigation = useNavigation<any>();
+  const { t } = useI18n();
   const [me, setMe] = useState<OwnerProfile | null>(null);
   const [home, setHome] = useState<JourneyHome | null>(null);
   const [papers, setPapers] = useState(0);
@@ -92,7 +96,7 @@ export default function MenuScreen() {
     }, [load])
   );
 
-  const name = me?.full_name || "Your account";
+  const name = me?.full_name || t("menu.account");
   const letters = name
     .trim()
     .split(/\s+/)
@@ -116,8 +120,10 @@ export default function MenuScreen() {
               {name}
             </Text>
             <Text style={styles.tier}>
-              {home?.loyalty?.tier ? `${home.loyalty.tier} member` : "Member"} ·{" "}
-              {home?.loyalty?.points ?? 0} pts
+              {home?.loyalty?.tier
+                ? t("menu.member", { tier: home.loyalty.tier })
+                : t("menu.member", { tier: "" }).trim()}{" · "}
+              {t("menu.points", { n: home?.loyalty?.points ?? 0 })}
             </Text>
           </View>
         </View>
@@ -147,7 +153,7 @@ export default function MenuScreen() {
         {/* --------------------------------------------------- the links */}
         {GROUPS.map((group) => (
           <View key={group.title} style={{ gap: 2 }}>
-            <Text style={styles.groupTitle}>{group.title.toUpperCase()}</Text>
+            <Text style={styles.groupTitle}>{t(group.tkey).toUpperCase()}</Text>
             {group.rows.map((row) => (
               <TouchableOpacity
                 key={row.label}
@@ -156,7 +162,7 @@ export default function MenuScreen() {
                 onPress={() => row.screen && navigation.navigate(row.screen)}
               >
                 <Ionicons name={row.icon as any} size={19} color={colors.inkMuted} />
-                <Text style={styles.rowLabel}>{row.label}</Text>
+                <Text style={styles.rowLabel}>{t(row.tkey)}</Text>
                 {row.tag ? (
                   <View style={styles.tag}>
                     <Text style={styles.tagText}>{row.tag}</Text>
@@ -178,9 +184,9 @@ export default function MenuScreen() {
             <Ionicons name="person" size={16} color={colors.inkText} />
           </View>
           <View style={{ flex: 1 }}>
-            <Text style={styles.advisorName}>Your service advisor</Text>
+            <Text style={styles.advisorName}>{t("menu.advisor")}</Text>
             <Text style={styles.advisorSub}>
-              {home?.open_complaint ? "A case of yours is open" : "At your store, during work hours"}
+              {home?.open_complaint ? t("menu.advisorOpen") : t("menu.advisorHours")}
             </Text>
           </View>
           <TouchableOpacity
@@ -207,7 +213,7 @@ export default function MenuScreen() {
           }}
         >
           <Ionicons name="log-out-outline" size={18} color={colors.red} />
-          <Text style={styles.signOutText}>Sign out</Text>
+          <Text style={styles.signOutText}>{t("menu.signOut")}</Text>
         </TouchableOpacity>
       </ScrollView>
     </View>

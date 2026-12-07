@@ -6,6 +6,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { ActivityIndicator, Alert, StyleSheet, View } from "react-native";
 import { staff } from "@/api";
 import { getOwnerToken, getStaffToken, onAuthLost } from "@/api/client";
+import { useI18n } from "@/i18n";
 import { colors, radius } from "@/theme";
 
 // Auth
@@ -73,6 +74,7 @@ function CarTabButton({ focused }: { focused: boolean }) {
 }
 
 function OwnerTabs() {
+  const { t } = useI18n();
   return (
     <Tab.Navigator
       screenOptions={({ route }) => ({
@@ -89,15 +91,15 @@ function OwnerTabs() {
         },
       })}
     >
-      <Tab.Screen name="Home" component={DashboardScreen} />
-      <Tab.Screen name="Service" component={ServiceScreen} />
+      <Tab.Screen name="Home" component={DashboardScreen} options={{ title: t("tab.home") }} />
+      <Tab.Screen name="Service" component={ServiceScreen} options={{ title: t("tab.service") }} />
       <Tab.Screen
         name="CarTab"
         component={VehicleProfileScreen}
-        options={{ title: "My car" }}
+        options={{ title: t("tab.car") }}
       />
-      <Tab.Screen name="Chat" component={ChatScreen} options={{ title: "Ask" }} />
-      <Tab.Screen name="More" component={MenuScreen} />
+      <Tab.Screen name="Chat" component={ChatScreen} options={{ title: t("tab.ask") }} />
+      <Tab.Screen name="More" component={MenuScreen} options={{ title: t("tab.more") }} />
     </Tab.Navigator>
   );
 }

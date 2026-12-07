@@ -26,6 +26,7 @@ import Svg, {
 } from "react-native-svg";
 import { Ionicons } from "@expo/vector-icons";
 import Car3D from "./Car3D";
+import { useI18n } from "@/i18n";
 import { colors, radius, spacing, statusColor, typography } from "@/theme";
 
 export interface CarPart {
@@ -105,6 +106,7 @@ const SPOT: Record<string, { x: number; y: number }> = {
 };
 
 export default function CarMap({ parts, paint, selected, onSelect }: Props) {
+  const { t } = useI18n();
   const body = bodyColour(paint);
   // An SVG keeps its aspect ratio and centres itself, which would leave empty
   // bands above and below the car — and the touch targets are laid over the
@@ -276,7 +278,7 @@ export default function CarMap({ parts, paint, selected, onSelect }: Props) {
           size={13}
           color={colors.text}
         />
-        <Text style={styles.toggleText}>{showModel ? "Parts" : "3D"}</Text>
+        <Text style={styles.toggleText}>{showModel ? t("home.parts") : t("home.3d")}</Text>
       </TouchableOpacity>
     </View>
 

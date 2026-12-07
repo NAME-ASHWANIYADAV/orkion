@@ -41,15 +41,17 @@ import RecallBanner from "@/components/RecallBanner";
 import ServerBanner from "@/components/ServerBanner";
 import Spinner from "@/components/Spinner";
 import { fmtDate, fmtKm, fmtTime } from "@/lib/format";
+import { useI18n } from "@/i18n";
 import { colors, fs, radius, shadow, spacing, statusColor, typography } from "@/theme";
 
 /* ----------------------------------------------------------------- helpers */
 
-function greeting(iso?: string): string {
+/** The key for the time of day; the caller translates it. */
+function greetingKey(): string {
   const hour = new Date().getHours();
-  if (hour < 12) return "Good morning";
-  if (hour < 17) return "Good afternoon";
-  return "Good evening";
+  if (hour < 12) return "home.morning";
+  if (hour < 17) return "home.afternoon";
+  return "home.evening";
 }
 
 /** "bronze" comes back lowercase; it is a name on the screen. */
@@ -88,6 +90,7 @@ function stamp(item: TimelineItem): { top: string; bottom: string } {
 
 export default function DashboardScreen() {
   const navigation = useNavigation<any>();
+  const { t } = useI18n();
   const [home, setHome] = useState<JourneyHome | null>(null);
   const [me, setMe] = useState<OwnerProfile | null>(null);
   const [parts, setParts] = useState<PartHealth[]>([]);
@@ -214,11 +217,14 @@ export default function DashboardScreen() {
           </View>
           <View style={{ flex: 1 }}>
             <Text style={styles.hello} numberOfLines={1}>
-              {greeting()}, {(me?.full_name || "there").split(" ")[0]}
+              {t(greetingKey())}, {(me?.full_name || "there").split(" ")[0]}
             </Text>
             <Text style={styles.tier}>
-              {home.loyalty?.tier ? `${titleCase(home.loyalty.tier)} member` : "Member"} ·{" "}
-              {home.loyalty?.points ?? 0} pts
+              {t("menu.member", {
+                tier: home.loyalty?.tier ? titleCase(home.loyalty.tier) : "",
+              }).trim()}
+              {" · "}
+              {t("menu.points", { n: home.loyalty?.points ?? 0 })}
             </Text>
           </View>
           <TouchableOpacity
@@ -281,17 +287,20 @@ export default function DashboardScreen() {
                 ]}
               >
                 {health.total === 0
-                  ? "No readings yet"
+                  ? t("home.noReadings")
                   : health.allGood
-                  ? `All ${health.total} parts good`
-                  : `${health.total - health.good} of ${health.total} need a look`}
+                  ? t("home.allGood", { n: health.total })
+                  : t("home.needLook", {
+                      n: health.total - health.good,
+                      total: health.total,
+                    })}
               </Text>
             </View>
             <TouchableOpacity
               style={styles.reportBtn}
               onPress={() => navigation.navigate("VehicleProfile")}
             >
-              <Text style={styles.reportBtnText}>Open full report</Text>
+              <Text style={styles.reportBtnText}>{t("home.openReport")}</Text>
               <Ionicons name="arrow-forward" size={15} color="#fff" />
             </TouchableOpacity>
           </View>
@@ -301,29 +310,29 @@ export default function DashboardScreen() {
         <View style={styles.tileRow}>
           <Stat
             icon="speedometer-outline"
-            label="Odometer"
+            label={t("home.odometer")}
             value={fmtKm(due?.odometer_km ?? home.vehicle?.odometer_km ?? 0)}
-            foot="estimated today"
+            foot={t("home.estimatedToday")}
           />
           <Stat
             icon="shield-checkmark-outline"
-            label="Warranty"
+            label={t("home.warranty")}
             value={
               warranty?.effective_days_remaining != null
                 ? `${warranty.effective_days_remaining}`
                 : "—"
             }
-            unit={warranty?.effective_days_remaining != null ? "days" : undefined}
+            unit={warranty?.effective_days_remaining != null ? t("home.days") : undefined}
             foot={
               warranty?.expiry_date ? `ends ${fmtDate(warranty.expiry_date)}` : "no cover on file"
             }
           />
           <Stat
             icon="trending-up-outline"
-            label="Daily run"
+            label={t("home.dailyRun")}
             value={due?.daily_km != null ? `${Math.round(due.daily_km)}` : "—"}
             unit="km/day"
-            foot="your own driving"
+            foot={t("home.ownDriving")}
           />
         </View>
 
@@ -339,7 +348,7 @@ export default function DashboardScreen() {
             <View style={styles.rowBetween}>
               <View style={styles.inline}>
                 <Ionicons name="checkmark-circle" size={17} color={colors.green} />
-                <Text style={styles.cardTitle}>Visit booked</Text>
+                <Text style={styles.cardTitle}>{t("home.visitBooked")}</Text>
               </View>
               <View style={styles.softPill}>
                 <Text style={styles.softPillText}>
@@ -354,7 +363,7 @@ export default function DashboardScreen() {
               <View style={styles.leaveBox}>
                 <Ionicons name="navigate" size={16} color={colors.blue} />
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.leaveLabel}>Leave by</Text>
+                  <Text style={styles.leaveLabel}>{t("home.leaveBy")}</Text>
                   <Text style={styles.leaveValue}>
                     {fmtTime(booked.leave_by_time)}
                     {booked.drive_minutes != null ? ` · ${booked.drive_minutes} min drive` : ""}
@@ -620,7 +629,7 @@ function Stat({
         {value}
         {unit ? <Text style={styles.tileUnit}> {unit}</Text> : null}
       </Text>
-      <Text style={styles.tileFoot} numberOfLines={1}>
+      <Text style={styles.tileFoot} numberOfLines={2}>
         {foot}
       </Text>
     </View>
