@@ -11,6 +11,24 @@
  * inventing their own values.
  */
 
+import { Dimensions } from "react-native";
+
+/**
+ * One scale for the whole app.
+ *
+ * The screens were drawn at 390 points wide. On a 320-point phone every fixed
+ * size — type, padding, the gap between cards — is a tenth too big for the
+ * room it has, which is how a heading loses its last word and a button walks
+ * off the edge. Everything below is measured against that width instead, and
+ * clamped so a large phone does not simply get giant text.
+ */
+const SCREEN_W = Dimensions.get("window").width;
+export const uiScale = Math.min(1.06, Math.max(0.84, SCREEN_W / 390));
+/** A size in points, scaled to this screen. */
+export const fs = (n: number) => Math.round(n * uiScale);
+/** Room between things, which should shrink less than type does. */
+const sp = (n: number) => Math.round(n * Math.min(1.04, Math.max(0.9, uiScale)));
+
 const ink = "#0f1b33"; // near-black navy: body text and dark surfaces
 const teal = "#00a98f";
 
@@ -67,11 +85,11 @@ export const colors = {
 };
 
 export const spacing = {
-  xs: 4,
-  sm: 8,
-  md: 16,
-  lg: 24,
-  xl: 32,
+  xs: sp(4),
+  sm: sp(8),
+  md: sp(16),
+  lg: sp(24),
+  xl: sp(32),
 };
 
 export const radius = {
@@ -83,12 +101,12 @@ export const radius = {
 };
 
 export const typography = {
-  h1: { fontSize: 24, fontWeight: "700" as const, color: colors.text },
-  h2: { fontSize: 20, fontWeight: "700" as const, color: colors.text },
-  h3: { fontSize: 16, fontWeight: "600" as const, color: colors.text },
-  body: { fontSize: 14, fontWeight: "400" as const, color: colors.text },
-  small: { fontSize: 12, fontWeight: "400" as const, color: colors.textMuted },
-  caption: { fontSize: 11, fontWeight: "400" as const, color: colors.textFaint },
+  h1: { fontSize: fs(24), fontWeight: "700" as const, color: colors.text },
+  h2: { fontSize: fs(20), fontWeight: "700" as const, color: colors.text },
+  h3: { fontSize: fs(16), fontWeight: "600" as const, color: colors.text },
+  body: { fontSize: fs(14), fontWeight: "400" as const, color: colors.text },
+  small: { fontSize: fs(12), fontWeight: "400" as const, color: colors.textMuted },
+  caption: { fontSize: fs(11), fontWeight: "400" as const, color: colors.textFaint },
 };
 
 /** The soft lift every white card sits on. */

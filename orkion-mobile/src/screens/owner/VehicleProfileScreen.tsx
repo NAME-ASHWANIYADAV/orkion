@@ -37,6 +37,7 @@ import RecallBanner from "@/components/RecallBanner";
 import ServerBanner from "@/components/ServerBanner";
 import WhyChip from "@/components/WhyChip";
 import { fmtDate, fmtKm, fmtRange } from "@/lib/format";
+import CarMap from "@/components/CarMap";
 import { colors, radius, spacing, typography } from "@/theme";
 
 const STATUS_COLOR: Record<PartHealth["status"], string> = {
@@ -101,59 +102,6 @@ function targetFor(action: string): ActionTarget {
   if (key.includes("book") || key.includes("service")) return "service";
   if (key.includes("warranty")) return "warranty";
   return "chat";
-}
-
-/* ── the diagram ────────────────────────────────────────────────────────── */
-
-function CarDiagram({
-  parts,
-  selected,
-  onSelect,
-}: {
-  parts: PartHealth[];
-  selected: string | null;
-  onSelect: (key: string) => void;
-}) {
-  const { width } = useWindowDimensions();
-  const boxW = Math.max(width - spacing.md * 2 - 32, 180);
-  const boxH = boxW * 1.25;
-
-  return (
-    <View
-      style={[styles.diagram, { width: boxW, height: boxH }]}
-      accessibilityLabel="A top-down drawing of your car. Each dot is a part you can tap."
-    >
-      <View style={styles.carBody} />
-      <View style={[styles.glass, { top: "20%" }]} />
-      <View style={[styles.glass, { top: "68%" }]} />
-      <View style={styles.roof} />
-
-      {parts.map((part) => {
-        const isSel = selected === part.key;
-        return (
-          <TouchableOpacity
-            key={part.key}
-            onPress={() => onSelect(part.key)}
-            activeOpacity={0.7}
-            hitSlop={10}
-            accessibilityRole="button"
-            accessibilityLabel={`${part.label}: ${part.status_label}`}
-            accessibilityHint="Opens this part's card below the drawing"
-            style={[
-              styles.dot,
-              {
-                left: `${pctOf(part.x)}%`,
-                top: `${pctOf(part.y)}%`,
-                backgroundColor: STATUS_COLOR[part.status],
-                transform: [{ translateX: -9 }, { translateY: -9 }, { scale: isSel ? 1.45 : 1 }],
-              },
-              isSel && styles.dotSelected,
-            ]}
-          />
-        );
-      })}
-    </View>
-  );
 }
 
 /* ── one part's card ────────────────────────────────────────────────────── */
@@ -524,7 +472,15 @@ export default function VehicleProfileScreen() {
 
             <Text style={styles.diagramHint}>Tap a part to jump to its card</Text>
             <View style={styles.diagramWrap}>
-              <CarDiagram parts={parts} selected={selected} onSelect={selectPart} />
+              {/* The same car Home shows: one model, one set of part
+                  positions, so a part sits in the same place wherever you
+                  meet it. */}
+              <CarMap
+                parts={parts}
+                paint={vehicle?.color}
+                selected={selected}
+                onSelect={(key) => key && selectPart(key)}
+              />
             </View>
 
             {/* The part health answer travels with the service-due reasons, so the
@@ -613,7 +569,10 @@ const styles = StyleSheet.create({
   whyRow: { marginTop: spacing.md },
 
   diagramHint: { ...typography.caption, textAlign: "center", marginTop: spacing.md },
-  diagramWrap: { alignItems: "center", marginTop: spacing.sm },
+  /* The car measures itself to fill this box, so the box must be allowed to
+     be full width. "alignItems: center" shrank it to its content, which for a
+     flex child is nothing at all, and the car never drew. */
+  diagramWrap: { alignSelf: "stretch", marginTop: spacing.sm },
   diagram: { position: "relative", alignSelf: "center" },
   carBody: {
     position: "absolute",

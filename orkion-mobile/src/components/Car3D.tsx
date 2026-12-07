@@ -74,23 +74,23 @@ function bodyColour(paint?: string | null): number {
  * the centre line so it is still reachable.
  */
 const SPOT: Record<string, [number, number, number]> = {
-  // engine bay, sitting just proud of the bonnet deck
-  coolant: [1.62, 1.09, -0.3],
-  battery: [1.48, 1.09, 0.4],
-  air_filter: [1.14, 1.09, 0.02],
-  engine_oil: [1.8, 1.09, 0.18],
-  brake_fluid: [1.0, 1.09, -0.46],
+  // engine bay, sitting just proud of the bonnet
+  coolant: [1.55, 1.0, -0.32],
+  battery: [1.38, 1.0, 0.36],
+  air_filter: [1.14, 1.0, 0.0],
+  engine_oil: [1.66, 1.0, 0.16],
+  brake_fluid: [1.0, 1.02, -0.44],
 
-  wipers: [0.84, 1.17, 0.0],
-  cabin_filter: [0.45, 1.32, 0.84],
-  clutch: [0.3, 0.52, 0.93],
-  suspension: [-1.34, 1.0, 0.58],
+  wipers: [0.98, 1.07, 0.3],
+  cabin_filter: [0.54, 1.3, 0.82],
+  clutch: [0.35, 0.5, 0.95],
+  suspension: [-1.34, 1.06, 0.48],
 
-  // at the wheel each one belongs to: the pad inside the arch, the tyre low
-  // on the wall, so the two never sit on the same point
-  brake_pads: [1.34, 0.78, 0.99],
-  tyre_front: [1.34, 0.18, 1.04],
-  tyre_rear: [-1.34, 0.18, 1.04],
+  // at the wheel each one belongs to: the pad up inside the arch, the tyre
+  // low on the wall, so the two never sit on the same point
+  brake_pads: [1.34, 0.84, 0.9],
+  tyre_front: [1.34, 0.2, 1.0],
+  tyre_rear: [-1.34, 0.2, 1.0],
 };
 
 const MARKER_R = 0.155;
@@ -204,116 +204,253 @@ export default function Car3D({
       carRef.current = car;
       scene.add(car);
 
+      /* ── materials ──────────────────────────────────────────────────── */
       const paintMat = new THREE.MeshStandardMaterial({
         color: bodyColour(paint),
-        metalness: 0.45,
-        roughness: 0.38,
+        metalness: 0.6,
+        roughness: 0.28,
       });
-      const glassMat = new THREE.MeshStandardMaterial({
-        color: 0x2b3a52,
-        metalness: 0.2,
-        roughness: 0.1,
+      const glassMat = new THREE.MeshPhysicalMaterial({
+        color: 0x18212f,
+        metalness: 0,
+        roughness: 0.06,
+        transmission: 0.25,
         transparent: true,
-        opacity: 0.86,
+        opacity: 0.74,
       });
       const trimMat = new THREE.MeshStandardMaterial({
-        color: 0x242a33,
-        roughness: 0.8,
+        color: 0x1d222b,
+        roughness: 0.75,
+        metalness: 0.2,
+      });
+      const chrome = new THREE.MeshStandardMaterial({
+        color: 0x9aa5b6,
+        metalness: 0.9,
+        roughness: 0.34,
+      });
+      const plateMat = new THREE.MeshStandardMaterial({
+        color: 0xf2f4f8,
+        roughness: 0.6,
       });
       const rubber = new THREE.MeshStandardMaterial({
         color: 0x14181f,
         roughness: 0.95,
       });
-      const rim = new THREE.MeshStandardMaterial({
-        color: 0xc8d0dc,
-        metalness: 0.85,
-        roughness: 0.3,
+      const lampMat = new THREE.MeshStandardMaterial({
+        color: 0xdfe8f6,
+        emissive: 0x7f93b4,
+        emissiveIntensity: 0.3,
+        roughness: 0.16,
+        metalness: 0.1,
+      });
+      const tailMat = new THREE.MeshStandardMaterial({
+        color: 0xd8463c,
+        emissive: 0x8e1e16,
+        emissiveIntensity: 0.8,
+        roughness: 0.2,
       });
 
-      /** A rounded box, so the car has no razor edges. */
+      /* ── the body ───────────────────────────────────────────────────────
+         The car is one extruded silhouette rather than a pile of boxes: the
+         side profile is drawn once with curves — bonnet, screen rake, roof,
+         boot — and pushed through the car's width with a bevel, so every edge
+         is rounded the way a pressed panel is. The wheel arches are part of
+         that outline, arcs cut into the underside, which is why the wheels sit
+         inside the body instead of beside it. */
+      const HALF_W = 0.86;
+
+      const profile = new THREE.Shape();
+      profile.moveTo(2.12, 0.3);
+      // underside, front to rear, arching over each wheel
+      profile.lineTo(1.9, 0.3);
+      profile.absarc(1.34, 0.3, 0.56, 0, Math.PI, false);
+      profile.lineTo(-0.78, 0.3);
+      profile.absarc(-1.34, 0.3, 0.56, 0, Math.PI, false);
+      profile.lineTo(-2.12, 0.3);
+      // rear end, boot, back screen
+      profile.quadraticCurveTo(-2.3, 0.34, -2.28, 0.66);
+      profile.lineTo(-2.24, 0.96);
+      profile.quadraticCurveTo(-2.18, 1.06, -1.98, 1.07);
+      profile.lineTo(-1.46, 1.08);
+      // roof line
+      profile.quadraticCurveTo(-1.02, 1.12, -0.82, 1.5);
+      profile.lineTo(0.2, 1.56);
+      // windscreen rake down onto the bonnet
+      profile.quadraticCurveTo(0.62, 1.55, 0.96, 1.0);
+      profile.lineTo(1.72, 0.94);
+      // nose and front bumper
+      profile.quadraticCurveTo(2.14, 0.92, 2.22, 0.68);
+      profile.quadraticCurveTo(2.28, 0.4, 2.12, 0.3);
+
+      const bodyGeo = new THREE.ExtrudeGeometry(profile, {
+        depth: HALF_W * 2 - 0.16,
+        bevelEnabled: true,
+        bevelSize: 0.08,
+        bevelThickness: 0.08,
+        bevelSegments: 4,
+        curveSegments: 18,
+      });
+      /* The extrusion grows along +Z from the plane it was drawn on, so it is
+         pushed back by half its own width to sit on the car's centre line. */
+      bodyGeo.translate(0, 0, -(HALF_W - 0.08));
+      const bodyMesh = new THREE.Mesh(bodyGeo, paintMat);
+      car.add(bodyMesh);
+
+      /* The glasshouse is a second, narrower silhouette: windscreen, side
+         windows and rear screen in one piece, set inside the roof so the
+         pillars read as body colour on either side of it. */
+      const glass = new THREE.Shape();
+      glass.moveTo(0.92, 1.02);
+      glass.quadraticCurveTo(0.6, 1.5, 0.22, 1.52);
+      glass.lineTo(-0.8, 1.46);
+      glass.quadraticCurveTo(-1.0, 1.1, -1.4, 1.04);
+      glass.lineTo(0.92, 1.02);
+      /* The body is solid, so glass drawn inside it would never be seen. It is
+         extruded a shade wider than the car and stands just proud of each
+         flank, which is also how a real window sits in its rubber. */
+      const glassGeo = new THREE.ExtrudeGeometry(glass, {
+        depth: 1.78,
+        bevelEnabled: false,
+        curveSegments: 16,
+      });
+      glassGeo.translate(0, 0, -0.89);
+      car.add(new THREE.Mesh(glassGeo, glassMat));
+
+      /** A thin slab, for the details that are genuinely flat. */
       const slab = (
         sx: number,
         sy: number,
         sz: number,
         pos: [number, number, number],
-        mat: THREE.Material
+        mat: THREE.Material,
+        rotZ = 0
       ) => {
         const mesh = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), mat);
         mesh.position.set(...pos);
+        mesh.rotation.z = rotZ;
         car.add(mesh);
         return mesh;
       };
 
-      // lower body, from bumper to bumper
-      slab(4.3, 0.62, 1.78, [0, 0.62, 0], paintMat);
-      // the sill line, a touch narrower so the body reads as two surfaces
-      slab(4.1, 0.3, 1.84, [0, 0.46, 0], paintMat);
-      // bonnet and boot decks
-      slab(1.5, 0.22, 1.72, [1.3, 0.94, 0], paintMat);
-      slab(1.0, 0.26, 1.72, [-1.6, 0.96, 0], paintMat);
-      // the cabin, set in from the body sides
-      slab(2.1, 0.58, 1.6, [-0.1, 1.2, 0], paintMat);
-      // glasshouse
-      slab(1.98, 0.42, 1.64, [-0.1, 1.3, 0], glassMat);
-      // roof
-      slab(1.9, 0.12, 1.6, [-0.15, 1.56, 0], paintMat);
-      // windscreen, raked forward off the cabin
-      const screen = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.62, 1.56), glassMat);
-      screen.position.set(0.93, 1.26, 0);
-      screen.rotation.z = -0.52;
-      car.add(screen);
-      // grille and bumpers
-      slab(0.14, 0.26, 1.5, [2.14, 0.6, 0], trimMat);
-      slab(0.2, 0.34, 1.78, [2.08, 0.38, 0], trimMat);
-      slab(0.2, 0.34, 1.78, [-2.08, 0.42, 0], trimMat);
-      // lamps
-      const lampMat = new THREE.MeshStandardMaterial({
-        color: 0xf2f6ff,
-        emissive: 0x8899bb,
-        emissiveIntensity: 0.5,
-        roughness: 0.2,
-      });
-      const tailMat = new THREE.MeshStandardMaterial({
-        color: 0xd8463c,
-        emissive: 0x7a1a14,
-        emissiveIntensity: 0.6,
-        roughness: 0.3,
-      });
-      for (const z of [0.62, -0.62]) {
-        slab(0.12, 0.2, 0.46, [2.12, 0.82, z], lampMat);
-        slab(0.12, 0.2, 0.42, [-2.1, 0.86, z], tailMat);
-      }
-      // mirrors
-      for (const z of [0.92, -0.92]) slab(0.22, 0.14, 0.14, [0.78, 1.2, z], trimMat);
+      // the pillar between the front and rear side windows
+      for (const z of [0.79, -0.79]) slab(0.07, 0.46, 0.06, [-0.32, 1.26, z], paintMat);
 
-      // wheels, one cylinder each with a rim face
-      const wheelGeo = new THREE.CylinderGeometry(0.46, 0.46, 0.26, 28);
-      const rimGeo = new THREE.CylinderGeometry(0.23, 0.23, 0.28, 24);
+      /* ── the face ─────────────────────────────────────────────────────── */
+      // grille, with a chrome bar across it
+      slab(0.1, 0.26, 1.34, [2.22, 0.66, 0], trimMat);
+      slab(0.06, 0.07, 1.3, [2.26, 0.72, 0], chrome);
+      // lower air intake
+      slab(0.12, 0.17, 1.1, [2.18, 0.42, 0], trimMat);
+      // bumpers
+      slab(0.16, 0.2, 1.68, [2.14, 0.38, 0], trimMat);
+      slab(0.16, 0.2, 1.68, [-2.2, 0.4, 0], trimMat);
+      // number plates
+      slab(0.04, 0.13, 0.5, [2.24, 0.44, 0], plateMat);
+      slab(0.04, 0.13, 0.5, [-2.3, 0.62, 0], plateMat);
+
+      // head and tail lamps, wrapped round each corner
+      for (const z of [0.56, -0.56]) {
+        const head = new THREE.Mesh(
+          new THREE.BoxGeometry(0.1, 0.13, 0.34),
+          lampMat
+        );
+        head.position.set(2.1, 0.84, z);
+        head.rotation.y = z > 0 ? -0.22 : 0.22;
+        car.add(head);
+
+        const tail = new THREE.Mesh(
+          new THREE.BoxGeometry(0.09, 0.16, 0.32),
+          tailMat
+        );
+        tail.position.set(-2.19, 0.88, z);
+        tail.rotation.y = z > 0 ? 0.2 : -0.2;
+        car.add(tail);
+      }
+      // fog lamps
+      for (const z of [0.62, -0.62]) slab(0.05, 0.07, 0.12, [2.14, 0.38, z], lampMat);
+
+      /* ── the sides ────────────────────────────────────────────────────── */
+      for (const z of [HALF_W + 0.02, -(HALF_W + 0.02)]) {
+        // door shut lines
+        slab(0.025, 0.5, 0.03, [0.34, 0.86, z], trimMat);
+        slab(0.025, 0.5, 0.03, [-0.9, 0.86, z], trimMat);
+        // handles
+        slab(0.2, 0.06, 0.05, [-0.05, 1.0, z], chrome);
+        slab(0.2, 0.06, 0.05, [-1.25, 1.0, z], chrome);
+        // the crease along the doors
+        slab(2.2, 0.022, 0.02, [-0.4, 0.74, z], trimMat);
+        // sill
+        slab(2.5, 0.1, 0.06, [-0.3, 0.36, z], trimMat);
+      }
+      // mirrors, on a stalk
+      for (const z of [0.9, -0.9]) {
+        slab(0.1, 0.05, 0.14, [0.72, 1.12, z], trimMat);
+        const cap = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.13, 0.1), paintMat);
+        cap.position.set(0.68, 1.14, z > 0 ? z + 0.12 : z - 0.12);
+        car.add(cap);
+      }
+
+      /* ── roof and tail ────────────────────────────────────────────────── */
+      // wipers, parked at the base of the screen
+      for (const z of [0.3, -0.26]) {
+        const arm = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.03, 0.03), trimMat);
+        arm.position.set(1.0, 1.0, z);
+        arm.rotation.z = 0.12;
+        car.add(arm);
+      }
+      // a shark-fin aerial
+      const fin = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.16, 4), trimMat);
+      fin.position.set(-0.95, 1.56, 0);
+      fin.rotation.y = Math.PI / 4;
+      car.add(fin);
+      // boot lip and exhaust
+      slab(0.12, 0.05, 1.3, [-2.16, 1.1, 0], paintMat);
+      const pipe = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.06, 0.06, 0.18, 14),
+        chrome
+      );
+      pipe.position.set(-2.26, 0.3, 0.52);
+      pipe.rotation.z = Math.PI / 2;
+      car.add(pipe);
+
+      /* ── wheels ───────────────────────────────────────────────────────── */
+      const tyreGeo = new THREE.CylinderGeometry(0.5, 0.5, 0.3, 32);
+      const hubGeo = new THREE.CylinderGeometry(0.27, 0.27, 0.32, 24);
+      const capGeo = new THREE.CylinderGeometry(0.09, 0.09, 0.34, 16);
+      const spokeGeo = new THREE.BoxGeometry(0.42, 0.07, 0.06);
       for (const x of [1.34, -1.34]) {
-        for (const z of [0.9, -0.9]) {
-          const tyre = new THREE.Mesh(wheelGeo, rubber);
-          tyre.position.set(x, 0.46, z);
-          tyre.rotation.x = Math.PI / 2;
-          car.add(tyre);
-          const face = new THREE.Mesh(rimGeo, rim);
-          face.position.set(x, 0.46, z);
-          face.rotation.x = Math.PI / 2;
-          car.add(face);
+        for (const z of [HALF_W, -HALF_W]) {
+          const wheel = new THREE.Group();
+          wheel.position.set(x, 0.5, z);
+          wheel.rotation.x = Math.PI / 2;
+
+          wheel.add(new THREE.Mesh(tyreGeo, rubber));
+          wheel.add(new THREE.Mesh(hubGeo, chrome));
+          wheel.add(new THREE.Mesh(capGeo, trimMat));
+          // five spokes, so the wheel turns into something when you zoom in
+          for (let i = 0; i < 5; i += 1) {
+            const spoke = new THREE.Mesh(spokeGeo, chrome);
+            spoke.rotation.y = (i * Math.PI * 2) / 5;
+            spoke.position.y = z > 0 ? 0.03 : -0.03;
+            wheel.add(spoke);
+          }
+          car.add(wheel);
         }
       }
 
       // the ground shadow, so the car sits on something
       const shadow = new THREE.Mesh(
-        new THREE.CircleGeometry(2.6, 40),
+        new THREE.CircleGeometry(2.7, 48),
         new THREE.MeshBasicMaterial({
           color: 0x0f1b33,
           transparent: true,
-          opacity: 0.1,
+          opacity: 0.11,
         })
       );
       shadow.rotation.x = -Math.PI / 2;
-      shadow.position.y = 0.002;
+      shadow.position.y = 0.004;
       car.add(shadow);
+
 
       /* The parts. Each marker carries its key, so a raycast hit tells us
          which part was tapped without searching for it. */

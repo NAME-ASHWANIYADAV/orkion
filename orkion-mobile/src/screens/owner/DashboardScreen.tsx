@@ -41,7 +41,7 @@ import RecallBanner from "@/components/RecallBanner";
 import ServerBanner from "@/components/ServerBanner";
 import Spinner from "@/components/Spinner";
 import { fmtDate, fmtKm, fmtTime } from "@/lib/format";
-import { colors, radius, shadow, spacing, statusColor, typography } from "@/theme";
+import { colors, fs, radius, shadow, spacing, statusColor, typography } from "@/theme";
 
 /* ----------------------------------------------------------------- helpers */
 
@@ -711,8 +711,16 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
   },
   liveDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: colors.green },
-  liveText: { fontSize: 10, fontWeight: "800", color: colors.green, letterSpacing: 0.6 },
-  carBottom: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
+  liveText: { fontSize: fs(10), fontWeight: "800", color: colors.green, letterSpacing: 0.6 },
+  /* On a narrow phone the pill and the button together are wider than the
+     card, and the button used to run off the edge. They wrap instead. */
+  carBottom: {
+    flexDirection: "row",
+    alignItems: "center",
+    flexWrap: "wrap",
+    rowGap: spacing.sm,
+    gap: spacing.sm,
+  },
   statusPill: {
     flexDirection: "row",
     alignItems: "center",
@@ -721,9 +729,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 11,
     paddingVertical: 7,
   },
-  statusPillText: { fontSize: 12, fontWeight: "700" },
+  statusPillText: { fontSize: fs(12), fontWeight: "700" },
   reportBtn: {
     marginLeft: "auto",
+    flexShrink: 1,
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
@@ -732,7 +741,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.md,
     paddingVertical: 10,
   },
-  reportBtnText: { color: "#fff", fontWeight: "700", fontSize: 13 },
+  reportBtnText: { color: "#fff", fontWeight: "700", fontSize: fs(13) },
 
   tileRow: { flexDirection: "row", gap: spacing.sm },
   tile: {
@@ -746,8 +755,8 @@ const styles = StyleSheet.create({
     ...shadow.card,
   },
   tileLabel: { ...typography.caption, color: colors.textMuted },
-  tileValue: { fontSize: 19, fontWeight: "800", color: colors.text },
-  tileUnit: { fontSize: 12, fontWeight: "600", color: colors.textMuted },
+  tileValue: { fontSize: fs(19), fontWeight: "800", color: colors.text },
+  tileUnit: { fontSize: fs(12), fontWeight: "600", color: colors.textMuted },
   tileFoot: { ...typography.caption },
 
   card: {
