@@ -23,7 +23,8 @@ import urllib.parse
 import uuid
 from datetime import date, datetime, time, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import func, select
+from sqlalchemy.orm import selectinload
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ai import LoyaltyAccount, MessageOutbox, Proposal
@@ -39,6 +40,8 @@ from app.services.clock import real_now
 OPEN_HOUR = 9
 CLOSE_HOUR = 17
 SLOT_MINUTES = 60
+
+LIVE_APPOINTMENT_STATUSES = (AppointmentStatus.pending, AppointmentStatus.confirmed)
 
 # Sunday. `date.weekday()` counts Monday as 0.
 CLOSED_WEEKDAY = 6
@@ -338,8 +341,18 @@ async def _taken_slot_ids(db: AsyncSession, slot_ids: list[uuid.UUID]) -> set[uu
     return set(rows.scalars())
 
 
+# A slot has to be far enough ahead to drive to. At 6:22 pm the picker was
+# still offering that morning's 9:00, which no owner can take.
+BOOKING_LEAD_MINUTES = 90
+
+
 async def find_slots(
-    db: AsyncSession, *, store_id: uuid.UUID, from_date: date, days: int = 14
+    db: AsyncSession,
+    *,
+    store_id: uuid.UUID,
+    from_date: date,
+    days: int = 14,
+    now: datetime | None = None,
 ) -> list[dict]:
     """Real bookable slots for a store over a window.
 
@@ -390,6 +403,15 @@ async def find_slots(
     taken = await _taken_slot_ids(db, [s.id for s in candidates])
 
     free = [s for s in candidates if s.id not in taken]
+    if now is not None:
+        cutoff_day = now.date()
+        cutoff_time = (now + timedelta(minutes=BOOKING_LEAD_MINUTES)).time()
+        free = [
+            s
+            for s in free
+            if s.slot_date > cutoff_day
+            or (s.slot_date == cutoff_day and s.slot_time and s.slot_time >= cutoff_time)
+        ]
     free.sort(key=lambda s: (s.slot_date, s.slot_time))
     return [slot_dict(s) for s in free]
 
@@ -581,3 +603,49 @@ async def existing_booking_near(
         )
     ).first()
     return (row[0], row[1]) if row else None
+
+
+async def settle_past_bookings(
+    db: AsyncSession, *, vehicle_id: uuid.UUID, today: date
+) -> int:
+    """Close out bookings whose day has gone by.
+
+    A booking that stays Pending forever is how the plan came to show a visit
+    from two days ago as still upcoming. The day passes, so the booking is
+    either something that happened — there is a repair order around that date
+    — or something the owner did not come to. Returns how many were settled.
+    """
+    rows = list(
+        (
+            await db.execute(
+                select(Appointment)
+                .options(selectinload(Appointment.slot))
+                .where(
+                    Appointment.vehicle_id == vehicle_id,
+                    Appointment.status.in_(LIVE_APPOINTMENT_STATUSES),
+                )
+            )
+        ).scalars()
+    )
+    past = [a for a in rows if a.slot and a.slot.slot_date and a.slot.slot_date < today]
+    if not past:
+        return 0
+
+    visit_days = {
+        d
+        for (d,) in (
+            await db.execute(
+                select(func.coalesce(RepairOrder.close_date, RepairOrder.open_date)).where(
+                    RepairOrder.vehicle_id == vehicle_id
+                )
+            )
+        ).all()
+        if d is not None
+    }
+
+    for appt in past:
+        day = appt.slot.slot_date
+        came = any(abs((day - v).days) <= 1 for v in visit_days)
+        appt.status = AppointmentStatus.completed if came else AppointmentStatus.no_show
+    await db.flush()
+    return len(past)

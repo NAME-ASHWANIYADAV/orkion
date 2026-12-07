@@ -38,7 +38,8 @@ import type { Citation } from "@/components/CitationRow";
 import Header from "@/components/Header";
 import ServerBanner from "@/components/ServerBanner";
 import { t as tr, useI18n } from "@/i18n";
-import { fmtTime } from "@/lib/format";
+import { fmtTime, fmtClock } from "@/lib/format";
+import Logo from "@/components/Logo";
 import { colors, radius, spacing, typography } from "@/theme";
 
 /* ------------------------------------------------------------------ shapes */
@@ -166,10 +167,9 @@ function toRow(message: RawMessage, citations: Citation[] = []): MessageRow {
   };
 }
 
-/** "9:04 am" from an ISO stamp, and nothing at all when there is no stamp. */
+/** "9:04 am" from an ISO stamp, in the owner's own zone. */
 function timeOf(iso: string | null): string {
-  if (!iso || iso.length < 16) return "";
-  return fmtTime(iso.slice(11, 19), "");
+  return fmtClock(iso, "");
 }
 
 /** Who is picking a hand-off up, in the words an owner would use. */
@@ -479,7 +479,7 @@ export default function ChatScreen() {
     if (loading || error) return null;
     return (
       <View style={styles.empty}>
-        <Ionicons name="chatbubble-ellipses-outline" size={38} color={colors.textFaint} />
+        <Logo size={46} tile={colors.ink} />
         <Text style={styles.emptyTitle}>{t("chat.askTitle")}</Text>
         <Text style={styles.emptyBody}>
           Your service dates, what the warranty still covers, your last bill — and a
@@ -972,9 +972,12 @@ const styles = StyleSheet.create({
   chip: {
     flexDirection: "row",
     alignItems: "center",
+    // A fixed height, because in a short thread the row stretched and the
+    // chips grew into tall ovals.
+    height: 34,
+    alignSelf: "center",
     gap: 4,
     paddingHorizontal: 12,
-    paddingVertical: 7,
     borderRadius: radius.full,
     borderWidth: 1,
     borderColor: colors.cardBorder,

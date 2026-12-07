@@ -132,7 +132,21 @@ async def season_for(
 # ── Warranty (F6) ─────────────────────────────────────────────────────────────
 
 
-def compute_warranty(vehicle, *, odometer_km: int, today: date, detailed: bool = False) -> dict:
+# How close to the end of cover a plan price may be shown. Earlier than this
+# it is not help, it is an advert on a screen the owner opened to check what
+# is covered.
+PLAN_WINDOW_DAYS = 60
+PLAN_WINDOW_KM = 3_000
+
+
+def compute_warranty(
+    vehicle,
+    *,
+    odometer_km: int,
+    today: date,
+    detailed: bool = False,
+    offers_allowed: bool = True,
+) -> dict:
     """Warranty position by time and by estimated distance, whichever ends first."""
     expiry = vehicle.warranty_expiry_date
     limit_km = vehicle.warranty_distance_km
@@ -163,15 +177,35 @@ def compute_warranty(vehicle, *, odometer_km: int, today: date, detailed: bool =
     elif days_to_km_limit is not None:
         limited_by = "distance"
 
+    # Once cover has ended, "-82 days" and "-6,561 km left" are not facts an
+    # owner can act on — the fact is the day it ended and which limit ended
+    # it. The date the distance limit was passed is worked back from how far
+    # over the car is and how it is driven; it is an estimate, like the
+    # odometer it rests on, and the app says so.
+    ended_by: str | None = None
+    ended_on: date | None = None
+    if stage == "expired":
+        ends: list[tuple[date, str]] = []
+        if expiry is not None and days_left is not None and days_left <= 0:
+            ends.append((expiry, "time"))
+        if km_left is not None and km_left <= 0 and daily > 0:
+            ends.append((today - timedelta(days=int(abs(km_left) / daily)), "distance"))
+        if ends:
+            ended_on, ended_by = min(ends, key=lambda e: e[0])
+
     result = {
         "stage": stage,
         "expiry_date": expiry.isoformat() if expiry else None,
         "distance_limit_km": limit_km,
         "odometer_km": odometer_km,
+        # Negative values are kept for anything that does arithmetic on them,
+        # but a screen should read `ended_by` and `ended_on` first.
         "days_remaining": days_left,
         "km_remaining": km_left,
         "effective_days_remaining": effective_days,
         "limited_by": limited_by,
+        "ended_by": ended_by,
+        "ended_on": ended_on.isoformat() if ended_on else None,
     }
 
     if not detailed:
@@ -190,6 +224,20 @@ def compute_warranty(vehicle, *, odometer_km: int, today: date, detailed: bool =
         "Damage from an accident or misuse",
         "Routine service labour and consumables",
     ]
+    # Prices are an offer, so they follow the offer rules: close enough to the
+    # end of cover to be worth saying, and only for an owner who has not
+    # switched marketing off or opened a complaint.
+    near_the_end = stage == "expired" or (
+        (effective_days is not None and effective_days <= PLAN_WINDOW_DAYS)
+        or (km_left is not None and km_left <= PLAN_WINDOW_KM)
+    )
+    if not (offers_allowed and near_the_end):
+        result["plans"] = []
+        result["plans_held"] = (
+            "offers_off" if not offers_allowed else "too_early"
+        )
+        return result
+
     if stage == "expired":
         result["plans"] = [
             {
@@ -358,7 +406,7 @@ async def build_health_card(
 
     if attention:
         head = attention[0]
-        headline = f"{head['label']} is at {head['used_pct']}% of its expected life."
+        headline = f"{head['label']}: {head['used_pct']}% of expected life used."
     elif due.get("overdue"):
         headline = "Your service is past due."
     else:
@@ -592,6 +640,11 @@ async def build_timeline(
         if not doc.expires_at or doc.expires_at > horizon:
             continue
         doc_type = _enum(doc.doc_type)
+        # The warranty card and the warranty itself end on the same day, and
+        # showed up as two items sitting on top of each other. The warranty
+        # item below says it better, so the paper stays in the glovebox.
+        if doc_type == "warranty_card":
+            continue
         items.append(
             _item(
                 item_id=f"document:{doc.id}",
@@ -618,8 +671,13 @@ async def build_timeline(
         if warranty.get("limited_by") == "distance" and effective_days is not None:
             expiry = min(expiry, today + timedelta(days=int(effective_days)))
         if expiry <= horizon:
-            by = warranty.get("limited_by")
-            if by == "distance" and warranty.get("km_remaining") is not None:
+            by = warranty.get("ended_by") or warranty.get("limited_by")
+            ended_on = warranty.get("ended_on")
+            if ended_on:
+                when = date.fromisoformat(ended_on).strftime("%d %b %Y")
+                word = "distance" if by == "distance" else "time"
+                subtitle = f"Cover ended by {word} on {when}."
+            elif by == "distance" and (warranty.get("km_remaining") or 0) > 0:
                 subtitle = f"Cover ends by distance — about {warranty['km_remaining']:,} km left."
             else:
                 subtitle = "Cover ends by time."

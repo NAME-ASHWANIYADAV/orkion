@@ -209,14 +209,19 @@ async def seed():
         vm_creta = vm_map["Hyundai:Creta:2023"]
         vm_swift = vm_map["Maruti Suzuki:Swift:2023"]
 
-        delivery_a = TODAY - timedelta(days=430)  # ~14 months ago
+        # The pitch is two owners who bought the same car on the same day and
+        # whose journeys then diverge on how they drive. The demo has to be
+        # that, or every difference ORKION shows can be put down to the cars:
+        # same model, same delivery day, same warranty terms. Arjun's loan is
+        # what lets the trade-in equity window fire for anybody at all.
+        delivery_a = TODAY - timedelta(days=490)
         v_a, _ = await get_or_create(
             session, Vehicle,
             {"vin": "MALA241BSPM123456"},
             {
                 "tenant_id": t1.id,
                 "customer_id": cust_a.id,
-                "vehicle_model_id": vm_creta.id,
+                "vehicle_model_id": vm_swift.id,
                 "reg_number": "DL 01 AB 1234",
                 "color": "Fiery Red",
                 "purchase_date": delivery_a - timedelta(days=7),
@@ -224,12 +229,14 @@ async def seed():
                 "odometer_at_delivery": 12,
                 "estimated_daily_km": 80.0,
                 "ownership_stage": OwnershipStage.service_due,
-                "warranty_expiry_date": delivery_a + timedelta(days=365 * 3),
-                "warranty_distance_km": 100000,
+                "warranty_expiry_date": delivery_a + timedelta(days=365 * 2),
+                "warranty_distance_km": 40000,
+                "loan_amount": 780000,
+                "loan_outstanding": 412000,
             },
         )
 
-        delivery_b = TODAY - timedelta(days=490)  # ~16 months ago
+        delivery_b = delivery_a
         v_b, _ = await get_or_create(
             session, Vehicle,
             {"vin": "MA3FJEB1S00234567"},

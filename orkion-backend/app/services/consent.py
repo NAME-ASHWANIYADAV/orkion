@@ -213,9 +213,20 @@ async def purge_usage_data(db: AsyncSession, *, customer_id: uuid.UUID) -> int:
         twin.traffic_intensity = None
         twin.rough_road_exposure = 0.0
         extended = dict(twin.extended_json or {})
-        extended.pop("odometer_baseline_km", None)
+        baseline = extended.pop("odometer_baseline_km", None)
+        simulated = extended.pop("simulated_km", None)
         extended.pop("last_trip_simulation", None)
         twin.extended_json = extended
+        # The drives are gone, so the kilometres they added go too. Falling
+        # back to the baseline the simulator recorded is exact; subtracting is
+        # the fallback when an older row has no baseline.
+        if twin.estimated_odometer_km is not None:
+            if baseline is not None:
+                twin.estimated_odometer_km = int(baseline)
+            elif simulated:
+                twin.estimated_odometer_km = max(
+                    0, int(twin.estimated_odometer_km) - int(simulated)
+                )
 
     await log_decision(
         db,

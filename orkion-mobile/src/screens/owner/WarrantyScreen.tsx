@@ -93,11 +93,23 @@ export default function WarrantyScreen() {
               <Text style={[styles.statusLabel, { color: meta.color }]}>
                 {t(meta.label)}
               </Text>
-              {data.effective_days_remaining !== null &&
-              data.effective_days_remaining > 0 ? (
+              {data.ended_on ? (
+                // The useful fact once cover is over is the day it ended and
+                // which limit ended it, not how far into the past that was.
                 <Text style={styles.statusSub}>
-                  About {data.effective_days_remaining.toLocaleString("en-IN")} days
-                  left
+                  {t(
+                    data.ended_by === "distance"
+                      ? "warr.endedByDistance"
+                      : "warr.endedByTime",
+                    { date: fmtDate(data.ended_on) }
+                  )}
+                </Text>
+              ) : data.effective_days_remaining !== null &&
+                data.effective_days_remaining > 0 ? (
+                <Text style={styles.statusSub}>
+                  {t("warr.daysLeft", {
+                    n: data.effective_days_remaining.toLocaleString("en-IN"),
+                  })}
                   {limitWord ? `, because ${limitWord} runs out first` : ""}
                 </Text>
               ) : (
@@ -123,7 +135,7 @@ export default function WarrantyScreen() {
               <Text style={styles.sideNote}>
                 {data.days_remaining !== null
                   ? data.days_remaining > 0
-                    ? `${data.days_remaining.toLocaleString("en-IN")} days remaining`
+                    ? t("warr.daysRemaining", { n: data.days_remaining.toLocaleString("en-IN") })
                     : t("warr.passed")
                   : t("warr.noDate")}
               </Text>
@@ -143,7 +155,7 @@ export default function WarrantyScreen() {
               <Text style={styles.sideNote}>
                 {data.km_remaining !== null
                   ? data.km_remaining > 0
-                    ? `${fmtKm(data.km_remaining)} remaining`
+                    ? t("warr.kmRemaining", { km: fmtKm(data.km_remaining) })
                     : t("warr.passed")
                   : t("warr.noLimit")}
               </Text>
@@ -195,6 +207,18 @@ export default function WarrantyScreen() {
               </View>
             ))}
           </Card>
+        ) : data.plans_held ? (
+          // Saying why there is nothing here beats an empty space, and it is
+          // the same reason the owner can act on in Preferences.
+          <Card>
+            <Text style={styles.plansIntro}>
+              {t(
+                data.plans_held === "offers_off"
+                  ? "warr.plansOffersOff"
+                  : "warr.plansTooEarly"
+              )}
+            </Text>
+          </Card>
         ) : null}
 
         {/* ---------- Not covered ---------- */}
@@ -222,7 +246,7 @@ export default function WarrantyScreen() {
               <Text style={styles.plansIntro}>
                 {data.stage === "expired"
                   ? t("warr.factoryEnded")
-                  : "Cover is close enough to its end that extending it is worth a look. Prices start at the figures below and depend on the car's condition."}
+                  : t("warr.closeEnough")}
               </Text>
             ) : null}
             {data.plans.map((plan) => (
@@ -231,7 +255,7 @@ export default function WarrantyScreen() {
                   <Text style={styles.planName}>{plan.name}</Text>
                   <Text style={styles.planDetail}>{plan.detail}</Text>
                 </View>
-                <Text style={styles.planPrice}>from {fmtRupees(plan.price_from)}</Text>
+                <Text style={styles.planPrice}>{t("warr.from", { price: fmtRupees(plan.price_from) })}</Text>
               </View>
             ))}
             <Button

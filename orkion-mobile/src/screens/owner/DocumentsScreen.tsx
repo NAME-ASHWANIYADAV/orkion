@@ -32,6 +32,7 @@ import {
 import { useFocusEffect, useRoute } from "@react-navigation/native";
 import { Ionicons } from "@expo/vector-icons";
 import * as DocumentPicker from "expo-document-picker";
+import * as WebBrowser from "expo-web-browser";
 import { ApiError, API_URL, documents, getOwnerToken } from "@/api";
 import type { DocumentItem } from "@/api";
 import Card from "@/components/Card";
@@ -191,15 +192,19 @@ export default function DocumentsScreen() {
         );
         return;
       }
-      const opened = await Linking.openURL(link.url).then(
+      // Handing a signed URL to the phone's own handler failed on a stock
+      // Pixel — nothing claimed a PDF, so the paper simply would not open.
+      // An in-app browser renders it here instead, and the owner stays in
+      // ORKION rather than being thrown out to whatever app answers.
+      const opened = await WebBrowser.openBrowserAsync(link.url, {
+        toolbarColor: colors.ink,
+        controlsColor: colors.teal,
+      }).then(
         () => true,
         () => false
       );
       if (!opened) {
-        Alert.alert(
-          t("doc.openFail"),
-          "Your phone would not open the link. The link is only good for ten minutes, so try again from here rather than from an old one."
-        );
+        Alert.alert(t("doc.openFail"), t("doc.linkShortLived"));
         return;
       }
       if (!link.has_file) {
@@ -239,7 +244,10 @@ export default function DocumentsScreen() {
         {
           text: t("doc.openPage"),
           onPress: async () => {
-            const opened = await Linking.openURL(r.renewal_url).then(
+            const opened = await WebBrowser.openBrowserAsync(r.renewal_url, {
+              toolbarColor: colors.ink,
+              controlsColor: colors.teal,
+            }).then(
               () => true,
               () => false
             );

@@ -54,6 +54,11 @@ LIVE_APPOINTMENT_STATUSES = (AppointmentStatus.pending, AppointmentStatus.confir
 # ── small helpers ─────────────────────────────────────────────────────────────
 
 
+# The most a car in this market plausibly covers in a day, sustained. Used as
+# the ceiling on a projection, not as anybody's actual pace.
+PLAUSIBLE_MAX_DAILY_KM = 150.0
+
+
 def daily_km(vehicle, twin) -> float:
     """The pace every forecast here is built on, in km a day."""
     if twin is not None and twin.avg_daily_km:
@@ -120,16 +125,35 @@ async def odometer_estimate(db: AsyncSession, *, vehicle, twin, today: date) -> 
         if when and ro.odometer_in:
             readings.append((when, int(ro.odometer_in)))
 
-    floor = max((km for _, km in readings), default=0)
-    if twin is not None and twin.estimated_odometer_km:
-        floor = max(floor, int(twin.estimated_odometer_km))
+    measured_floor = max((km for _, km in readings), default=0)
 
     if not readings:
-        return floor
+        if twin is not None and twin.estimated_odometer_km:
+            return max(measured_floor, int(twin.estimated_odometer_km))
+        return measured_floor
 
     anchor_date, anchor_km = max(readings, key=lambda r: r[0])
     days = max((today - anchor_date).days, 0)
-    return max(anchor_km + int(days * pace), floor)
+
+    # A projection is only as good as the pace behind it, and the pace comes
+    # partly from trips the owner can simulate. Without a ceiling, a simulated
+    # week pushed the stored estimate up, the stored estimate became the floor
+    # of the next projection, and the number ratcheted: Arjun's workshop
+    # visits put him near 34,600 km while the app read 46,561, which then
+    # pushed him past his warranty, his service window and his part limits.
+    #
+    # So the reading is the anchor in both directions. The car cannot have
+    # done more since that visit than a hard-driven car plausibly could.
+    ceiling = anchor_km + int(days * PLAUSIBLE_MAX_DAILY_KM)
+    projected = anchor_km + int(days * pace)
+
+    floor = measured_floor
+    if twin is not None and twin.estimated_odometer_km:
+        # The stored estimate stops the number going backwards, which a real
+        # odometer never does — but it cannot push it past what is plausible.
+        floor = max(floor, min(int(twin.estimated_odometer_km), ceiling))
+
+    return max(min(projected, ceiling), floor)
 
 
 # ── the booking ───────────────────────────────────────────────────────────────
@@ -151,8 +175,17 @@ async def booked_appointment(db: AsyncSession, *, vehicle_id: uuid.UUID, today: 
         .scalars()
         .all()
     )
+    # "Next visit" is the next future booking that has not been called off.
+    # `cancelled_at` is checked as well as the status, because a booking that
+    # was cancelled by a script kept its Pending status and went on being
+    # shown as the owner's next visit days after it had passed.
     upcoming = [
-        a for a in rows if a.slot is not None and a.slot.slot_date and a.slot.slot_date >= today
+        a
+        for a in rows
+        if a.slot is not None
+        and a.slot.slot_date
+        and a.slot.slot_date >= today
+        and a.cancelled_at is None
     ]
     if not upcoming:
         return None
@@ -186,6 +219,12 @@ async def service_due(db: AsyncSession, *, vehicle, twin, today: date) -> dict:
     overdue the range runs from the day it fell due to today, and
     `days_remaining` goes negative.
     """
+    # A booking whose day has gone by is settled before anything is read off
+    # it, so the plan never shows last week's visit as still coming.
+    from app.services.scheduling import settle_past_bookings
+
+    await settle_past_bookings(db, vehicle_id=vehicle.id, today=today)
+
     pace = daily_km(vehicle, twin)
     odometer_km = await odometer_estimate(db, vehicle=vehicle, twin=twin, today=today)
     repair_orders = await _repair_orders(db, vehicle.id)

@@ -31,6 +31,7 @@ from app.api import (
 from app.core.config import settings
 from app.db.session import engine
 from app.db.base import Base
+from app.services import dispatcher
 
 
 async def _self_ping():
@@ -49,8 +50,12 @@ async def _self_ping():
 async def lifespan(app: FastAPI):
     pathlib.Path(settings.UPLOAD_DIR).mkdir(parents=True, exist_ok=True)
     task = asyncio.create_task(_self_ping())
+    # The outbox only reaches owners because this runs; without it every
+    # decision the supervisor makes sits waiting for a person to press Send.
+    sender = asyncio.create_task(dispatcher.run_forever())
     yield
     task.cancel()
+    sender.cancel()
 
 
 app = FastAPI(

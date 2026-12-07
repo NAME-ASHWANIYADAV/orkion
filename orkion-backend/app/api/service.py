@@ -261,9 +261,10 @@ async def available_slots(
     vehicle = await _owned_vehicle(vehicle_id, customer, session)
     store = await _resolve_store(customer, vehicle, session)
 
-    start = from_date or await clock_today(session, customer.tenant_id)
+    now = await clock_now(session, customer.tenant_id)
+    start = from_date or now.date()
     slots = await scheduling.find_slots(
-        session, store_id=store.id, from_date=start, days=days
+        session, store_id=store.id, from_date=start, days=days, now=now
     )
     # find_slots fills in a day's board the first time anyone looks at it.
     await session.commit()

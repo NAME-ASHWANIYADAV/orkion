@@ -704,7 +704,7 @@ async def care_rules(
         add(
             "care.heat_spell_battery",
             "Get the battery tested before the hot spell",
-            f"Your battery is at {_pct(battery)}% of its expected life and the outlook has a "
+            f"Your battery has used {_pct(battery)}% of its expected life, and the outlook has a "
             "heat spell in it. Heat, not cold, is what finishes most batteries in India.",
             "battery",
             4,
@@ -726,7 +726,7 @@ async def care_rules(
         add(
             "care.summer_coolant",
             "Coolant is due before the hottest weeks",
-            f"Coolant is at {_pct(coolant)}% of its interval. Old coolant still cools but "
+            f"Coolant has used {_pct(coolant)}% of its interval. Old coolant still cools but "
             "stops protecting the engine against corrosion, and heat plus traffic is where "
             "that shows up.",
             "coolant",

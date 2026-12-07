@@ -42,6 +42,7 @@ import ServerBanner from "@/components/ServerBanner";
 import Spinner from "@/components/Spinner";
 import { fmtDate, fmtKm, fmtLabel, fmtTime, partName } from "@/lib/format";
 import { t, useI18n } from "@/i18n";
+import Logo from "@/components/Logo";
 import { colors, fs, radius, shadow, spacing, statusColor, typography } from "@/theme";
 
 /* ----------------------------------------------------------------- helpers */
@@ -233,6 +234,7 @@ export default function DashboardScreen() {
               {t("menu.points", { n: home.loyalty?.points ?? 0 })}
             </Text>
           </View>
+          <Logo size={28} tile={colors.ink} />
           <TouchableOpacity
             style={styles.bell}
             accessibilityLabel={t("home.notifications")}
@@ -323,16 +325,31 @@ export default function DashboardScreen() {
           <Stat
             icon="shield-checkmark-outline"
             label={t("home.warranty")}
+            // "-82 days" is not a figure anybody can use. Once cover has
+            // ended the tile says so, and the day it ended goes underneath.
             value={
-              warranty?.effective_days_remaining != null
-                ? `${warranty.effective_days_remaining}`
-                : "—"
+              warranty?.ended_on
+                ? t("home.coverEnded")
+                : warranty?.effective_days_remaining != null
+                  ? `${warranty.effective_days_remaining}`
+                  : "—"
             }
-            unit={warranty?.effective_days_remaining != null ? t("home.days") : undefined}
+            unit={
+              !warranty?.ended_on && warranty?.effective_days_remaining != null
+                ? t("home.days")
+                : undefined
+            }
             foot={
-              warranty?.expiry_date
-                ? t("home.ends", { date: fmtDate(warranty.expiry_date) })
-                : t("home.noCover")
+              warranty?.ended_on
+                ? t(
+                    warranty.ended_by === "distance"
+                      ? "home.endedByDistance"
+                      : "home.endedByTime",
+                    { date: fmtDate(warranty.ended_on) }
+                  )
+                : warranty?.expiry_date
+                  ? t("home.ends", { date: fmtDate(warranty.expiry_date) })
+                  : t("home.noCover")
             }
           />
           <Stat

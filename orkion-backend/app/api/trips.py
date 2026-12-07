@@ -498,6 +498,10 @@ async def simulate_trips(
         "high" if slow_share >= 0.40 else "medium" if slow_share >= 0.15 else "low"
     )
     twin.estimated_odometer_km = int(baseline + round(total_km))
+    # Remembered so withdrawing consent can take these kilometres back out
+    # again. Deleting the drives but keeping their distance is the kind of
+    # half-deletion a privacy screen should never do.
+    extended["simulated_km"] = round(total_km, 1)
     twin.odometer_updated_at = await clock_now(db, customer.tenant_id)
     extended["last_trip_simulation"] = {
         "profile": body.profile,

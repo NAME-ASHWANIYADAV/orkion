@@ -6,6 +6,7 @@ import {
 import { useNavigation } from "@react-navigation/native";
 import { auth, setOwnerToken, setStaffToken } from "@/api";
 import Button from "@/components/Button";
+import Logo from "@/components/Logo";
 import { colors, radius, spacing } from "@/theme";
 
 // The seeded demo accounts, so nobody has to type them on a phone keyboard.
@@ -81,6 +82,7 @@ export default function LoginScreen() {
       >
         {/* Logo */}
         <View style={styles.logoWrap}>
+          <Logo size={72} tile={colors.ink} />
           <Text style={styles.logoText}>
             <Text style={{ color: colors.teal }}>ORK</Text>ION
           </Text>
@@ -183,7 +185,7 @@ export default function LoginScreen() {
 const styles = StyleSheet.create({
   flex: { flex: 1, backgroundColor: colors.midnight },
   container: { flexGrow: 1, justifyContent: "center", padding: spacing.lg },
-  logoWrap: { alignItems: "center", marginBottom: spacing.xl },
+  logoWrap: { alignItems: "center", marginBottom: spacing.xl, gap: spacing.sm },
   logoText: { fontSize: 36, fontWeight: "800", color: colors.text, letterSpacing: 1 },
   tagline: { color: colors.textMuted, fontSize: 13, marginTop: 4 },
   modeToggle: {

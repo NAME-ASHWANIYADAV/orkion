@@ -3,6 +3,7 @@ import { View, Text, TouchableOpacity, StyleSheet, Platform, StatusBar } from "r
 import { useNavigation } from "@react-navigation/native";
 import { Ionicons } from "@expo/vector-icons";
 import { colors } from "@/theme";
+import Logo from "./Logo";
 
 interface HeaderProps {
   title: string;
@@ -20,7 +21,10 @@ export default function Header({ title, subtitle, showBack = true, right }: Head
           <Ionicons name="arrow-back" size={22} color={colors.textMuted} />
         </TouchableOpacity>
       ) : (
-        <View style={styles.backBtn} />
+        // No back button means this is a top-level screen, so the mark goes here.
+        <View style={styles.backBtn}>
+          <Logo size={24} tile={colors.ink} />
+        </View>
       )}
       <View style={styles.titleWrap}>
         <Text style={styles.title}>{title}</Text>

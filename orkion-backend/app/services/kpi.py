@@ -67,7 +67,16 @@ AT_RISK = 0.5
 
 DELIVERED_STATUSES = ("sent", "delivered")
 
-# How long without a workshop visit before an owner counts as lapsed.
+# An owner is lapsed once their own service window has gone by and this long
+# has passed without them coming in. The spec measures it against the personal
+# window, not a flat interval, and that matters: 18 months since a visit made
+# a careful owner of a low-mileage car look lapsed while a hard-driven car two
+# months overdue looked fine. Both arms are measured the same way, so the
+# holdout comparison only means something if the rule tracks the owner.
+LAPSED_GRACE_DAYS = 60
+
+# Fallback for an owner with no personal window yet — a car just delivered, or
+# a twin that has never been built.
 LAPSED_DAYS = 548  # 18 months
 
 # How long after a message a booking still counts as following from it.
@@ -152,9 +161,18 @@ async def assign_holdout(db: AsyncSession, *, tenant_id: uuid.UUID, pct: int = 1
         .scalars()
         .all()
     )
+    # Taking everyone the hash puts under the threshold gives 10% on average
+    # but not on the day: with 14 owners it picked 2, and the dashboard then
+    # compared a 14% arm against the rest and called it a 10% holdout. Ranking
+    # by the hash and taking exactly the top share keeps the choice stable —
+    # the same owners, every run — while making the size right.
+    wanted = round(len(twins) * pct / 100)
+    ranked = sorted(twins, key=lambda t: hashlib.sha256(str(t.customer_id).encode()).hexdigest())
+    chosen = {t.customer_id for t in ranked[:wanted]}
+
     held = 0
     for twin in twins:
-        flag = in_holdout(twin.customer_id, pct)
+        flag = twin.customer_id in chosen
         if twin.holdout_group != flag:
             twin.holdout_group = flag
         if flag:
@@ -253,15 +271,30 @@ async def compute_metrics(
         )
     ).all():
         last_visit[customer_id] = visited
-    lapsed = sum(
-        1 for cid in ids if last_visit[cid] is None or last_visit[cid] < lapse_cutoff
-    )
-
     twins = list(
         (await db.execute(select(OwnerTwin).where(OwnerTwin.customer_id.in_(ids))))
         .scalars()
         .all()
     )
+    due_by_customer = {
+        t.customer_id: t.next_service_due_date
+        for t in twins
+        if t.next_service_due_date is not None
+    }
+
+    def _lapsed(cid: uuid.UUID) -> bool:
+        due = due_by_customer.get(cid)
+        if due is not None:
+            # Their own window went by, and the grace period on top of it.
+            if due + timedelta(days=LAPSED_GRACE_DAYS) >= end_date:
+                return False
+            # Coming in after the window closes clears it.
+            seen = last_visit[cid]
+            return seen is None or seen < due
+        # No personal window to measure against: fall back to the flat rule.
+        return last_visit[cid] is None or last_visit[cid] < lapse_cutoff
+
+    lapsed = sum(1 for cid in ids if _lapsed(cid))
     at_risk = sum(1 for t in twins if (t.churn_risk_score or 0) > AT_RISK)
 
     # ── lifetime value ──

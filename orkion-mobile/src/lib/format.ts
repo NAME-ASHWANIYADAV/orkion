@@ -132,3 +132,20 @@ export function fmtPercent(fraction?: number | null, fallback = "—"): string {
 export function partName(part: { key?: string | null; label: string }): string {
   return (part.key ? translateValue(part.key) : null) ?? part.label;
 }
+
+/**
+ * The clock time of an ISO stamp, in the reader's own zone.
+ *
+ * The server stamps everything in UTC. Slicing the characters out of the
+ * string — which is what the chat did — shows a message sent at 6:24 pm as
+ * 12:54 pm, so the stamps are parsed as instants and read back locally.
+ */
+export function fmtClock(iso?: string | null, fallback = ""): string {
+  if (!iso) return fallback;
+  const d = new Date(iso.length <= 10 ? `${iso}T00:00:00` : iso);
+  if (Number.isNaN(d.getTime())) return fallback;
+  return fmtTime(
+    `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}:00`,
+    fallback
+  );
+}

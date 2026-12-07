@@ -198,6 +198,18 @@ async def list_outbox(
     ]
 
 
+@router.post("/outbox/dispatch")
+async def dispatch_outbox(
+    staff: Annotated[StaffUser, Depends(get_current_staff)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> dict:
+    """Run the sender now, for this store. The worker does this on its own
+    every half minute; this is here so a demo does not have to wait."""
+    from app.services.dispatcher import dispatch_once
+
+    return await dispatch_once(session, tenant_id=staff.tenant_id)
+
+
 @router.post("/outbox/{outbox_id}/mark-sent")
 async def mark_sent(
     outbox_id: uuid.UUID,

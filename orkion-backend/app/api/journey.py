@@ -168,7 +168,13 @@ async def journey_home(
     # detailed: the warranty-ending and out-of-warranty stages on Home list what
     # stops being covered and what a plan costs, so Home must not have to make a
     # second round trip to find out.
-    warranty = compute_warranty(vehicle, odometer_km=odo, today=today, detailed=True)
+    warranty = compute_warranty(
+        vehicle,
+        odometer_km=odo,
+        today=today,
+        detailed=True,
+        offers_allowed=await _offers_allowed(db, customer, twin),
+    )
     stage = await compute_stage(
         db,
         vehicle=vehicle,
@@ -378,6 +384,22 @@ async def journey_offers(
 # ── warranty (F6) ─────────────────────────────────────────────────────────────
 
 
+async def _offers_allowed(db: AsyncSession, customer, twin) -> bool:
+    """Whether a price may be put in front of this owner right now.
+
+    The same gate the offers engine uses, so the warranty screen cannot show
+    a plan price to somebody whose offers are switched off or whose complaint
+    is open — which is exactly what it was doing.
+    """
+    from app.services import policy
+
+    verdict = await policy.evaluate(
+        db, customer=customer, purpose="offer", channel="app", twin=twin,
+        check_fatigue=False,
+    )
+    return verdict.allowed
+
+
 @router.get("/warranty")
 async def journey_warranty(
     owner: Annotated[OwnerAccount, Depends(get_current_owner)],
@@ -388,7 +410,11 @@ async def journey_warranty(
     ctx = await _context(owner, db)
     due = await service_due(db, vehicle=ctx.vehicle, twin=ctx.twin, today=ctx.today)
     return compute_warranty(
-        ctx.vehicle, odometer_km=due["odometer_km"], today=ctx.today, detailed=True
+        ctx.vehicle,
+        odometer_km=due["odometer_km"],
+        today=ctx.today,
+        detailed=True,
+        offers_allowed=await _offers_allowed(db, ctx.customer, ctx.twin),
     )
 
 

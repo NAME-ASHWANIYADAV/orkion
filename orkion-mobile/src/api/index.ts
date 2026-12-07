@@ -210,6 +210,11 @@ export interface WarrantyStatus {
   km_remaining: number | null;
   effective_days_remaining: number | null;
   limited_by: "distance" | "time" | null;
+  /** Set once cover has ended: which limit ended it, and the day it did. */
+  ended_by?: "distance" | "time" | null;
+  ended_on?: string | null;
+  /** Why no prices are shown, when none are. */
+  plans_held?: "offers_off" | "too_early" | null;
   covered?: string[];
   not_covered?: string[];
   plans?: Array<{ name: string; detail: string; price_from: number }>;
