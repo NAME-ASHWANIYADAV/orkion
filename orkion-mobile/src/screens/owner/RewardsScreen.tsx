@@ -58,7 +58,7 @@ export default function RewardsScreen() {
     try {
       setData((await loyalty.rewards()) as RewardsData);
     } catch (e: any) {
-      Alert.alert("Could not load rewards", e?.message ?? "Please try again.");
+      Alert.alert(t("rew.loadFail"), e?.message ?? t("common.tryAgain2"));
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -78,7 +78,7 @@ export default function RewardsScreen() {
       setResult(res);
       await load();
     } catch (e: any) {
-      Alert.alert("Could not redeem this", e?.message ?? "Please try again.");
+      Alert.alert(t("rew.redeemFail"), e?.message ?? t("common.tryAgain2"));
     } finally {
       setBusyId(null);
     }
@@ -92,7 +92,7 @@ export default function RewardsScreen() {
       ).toLocaleString("en-IN")}. A voucher code comes back straight away.`,
       [
         { text: "Keep my points", style: "cancel" },
-        { text: "Spend the points", onPress: () => doRedeem(reward) },
+        { text: t("rew.spendPts"), onPress: () => doRedeem(reward) },
       ]
     );
   };
@@ -101,7 +101,7 @@ export default function RewardsScreen() {
   if (!data) return null;
 
   const rewardTitle = (id: string) =>
-    data.rewards.find((r) => r.id === id)?.title ?? "Reward";
+    data.rewards.find((r) => r.id === id)?.title ?? t("rew.reward");
 
   return (
     <View style={styles.flex}>
@@ -130,7 +130,7 @@ export default function RewardsScreen() {
               style={styles.voucherCode}
               accessibilityLabel={`Voucher code ${result.voucher_code ?? "pending"}`}
             >
-              {result.voucher_code ?? "Code on its way"}
+              {result.voucher_code ?? t("rew.codeComing")}
             </Text>
             <Text style={styles.voucherBody}>
               {result.applied_appointment_id
@@ -208,7 +208,7 @@ export default function RewardsScreen() {
                       color={colors.textMuted}
                     />
                     <Text style={styles.blockedText}>
-                      {reward.blocked_reason ?? "Not available yet."}
+                      {reward.blocked_reason ?? t("rew.notYet")}
                       {reward.tier_ok && reward.points_short > 0
                         ? ` ${reward.points_short.toLocaleString("en-IN")} points to go.`
                         : ""}
@@ -237,7 +237,7 @@ export default function RewardsScreen() {
                 <Text style={styles.redTitle}>{rewardTitle(r.reward_id)}</Text>
                 <Text style={styles.redStatus}>{fmtLabel(r.status)}</Text>
               </View>
-              <Text style={styles.redCode}>{r.voucher_code ?? "No code on file"}</Text>
+              <Text style={styles.redCode}>{r.voucher_code ?? t("rew.noCode")}</Text>
               <Text style={styles.redMeta}>
                 {r.points_spent.toLocaleString("en-IN")} points ·{" "}
                 {fmtDate(r.created_at)}

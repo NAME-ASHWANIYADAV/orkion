@@ -27,6 +27,7 @@ import Svg, {
 import { Ionicons } from "@expo/vector-icons";
 import Car3D from "./Car3D";
 import { useI18n } from "@/i18n";
+import { fmtLabel, partName } from "@/lib/format";
 import { colors, radius, spacing, statusColor, typography } from "@/theme";
 
 export interface CarPart {
@@ -251,7 +252,7 @@ export default function CarMap({ parts, paint, selected, onSelect }: Props) {
         <TouchableOpacity
           key={part.key}
           accessibilityRole="button"
-          accessibilityLabel={`${part.label}, ${part.status_label ?? part.status}`}
+          accessibilityLabel={`${partName(part)}, ${fmtLabel(part.status)}`}
           onPress={() => onSelect?.(part.key === selected ? null : part.key)}
           style={[
             styles.hit,
@@ -289,7 +290,7 @@ export default function CarMap({ parts, paint, selected, onSelect }: Props) {
           <View style={styles.calloutCard}>
             <View style={styles.calloutTop}>
               <Text style={styles.calloutTitle} numberOfLines={1}>
-                {chosen.part.label}
+                {partName(chosen.part)}
               </Text>
               <View
                 style={[
@@ -303,7 +304,7 @@ export default function CarMap({ parts, paint, selected, onSelect }: Props) {
                     { color: (statusColor[chosen.part.status] ?? statusColor.good).fg },
                   ]}
                 >
-                  {chosen.part.status_label ?? chosen.part.status}
+                  {fmtLabel(chosen.part.status)}
                 </Text>
               </View>
             </View>

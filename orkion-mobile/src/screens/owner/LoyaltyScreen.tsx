@@ -64,7 +64,7 @@ export default function LoyaltyScreen() {
       setLedger(l as LedgerData);
       setBenefits(b as BenefitsData);
     } catch (e: any) {
-      Alert.alert("Could not load loyalty", e?.message ?? "Please try again.");
+      Alert.alert(t("loy.loadFail"), e?.message ?? t("common.tryAgain2"));
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -153,7 +153,7 @@ export default function LoyaltyScreen() {
                   ? `${me.points_to_next_tier.toLocaleString("en-IN")} points to ${fmtLabel(
                       me.next_tier
                     )}`
-                  : `You have reached ${fmtLabel(me.next_tier)}`}
+                  : t("loy.reached", { tier: fmtLabel(me.next_tier) })}
                 {me.next_tier_at != null
                   ? `, which starts at ${me.next_tier_at.toLocaleString("en-IN")} points`
                   : ""}
@@ -271,7 +271,7 @@ export default function LoyaltyScreen() {
         <TouchableOpacity
           onPress={() => navigation.navigate("Rewards")}
           accessibilityRole="button"
-          accessibilityLabel="Open the rewards catalogue and spend your points"
+          accessibilityLabel={t("loy.openCatalogue")}
         >
           <Card variant="highlight">
             <View style={styles.rewardsRow}>

@@ -31,24 +31,24 @@ import Header from "@/components/Header";
 import ServerBanner from "@/components/ServerBanner";
 import WhyChip from "@/components/WhyChip";
 import { fmtDate, fmtKm, fmtLabel, fmtRange, fmtRelative, fmtTime } from "@/lib/format";
-import { useI18n } from "@/i18n";
+import { t, useI18n } from "@/i18n";
 import { colors, radius, spacing, typography } from "@/theme";
 
 /** Rows that are only worth a line when the server actually has the value. */
 function detailRows(vehicle: VehicleDetail): Array<{ label: string; value: string }> {
   const model = vehicle.vehicle_model;
   const rows: Array<{ label: string; value: string | null }> = [
-    { label: "Registration", value: vehicle.reg_number },
-    { label: "Make", value: model?.make ?? null },
-    { label: "Model", value: model?.model ?? null },
-    { label: "Year", value: model?.year ? String(model.year) : null },
-    { label: "Variant", value: model?.variant ?? null },
-    { label: "Fuel", value: model?.fuel_type ? fmtLabel(model.fuel_type) : null },
-    { label: "Gearbox", value: model?.transmission ? fmtLabel(model.transmission) : null },
-    { label: "Colour", value: vehicle.color ? fmtLabel(vehicle.color) : null },
-    { label: "Chassis number", value: vehicle.vin },
+    { label: t("car.reg"), value: vehicle.reg_number },
+    { label: t("car.make"), value: model?.make ?? null },
+    { label: t("car.model"), value: model?.model ?? null },
+    { label: t("car.year"), value: model?.year ? String(model.year) : null },
+    { label: t("car.variant"), value: model?.variant ?? null },
+    { label: t("car.fuel"), value: model?.fuel_type ? fmtLabel(model.fuel_type) : null },
+    { label: t("car.gearbox"), value: model?.transmission ? fmtLabel(model.transmission) : null },
+    { label: t("car.colour"), value: vehicle.color ? fmtLabel(vehicle.color) : null },
+    { label: t("car.chassis"), value: vehicle.vin },
     {
-      label: "Handed over to you",
+      label: t("car.handedOver"),
       value: vehicle.delivery_date ? fmtDate(vehicle.delivery_date) : null,
     },
   ];
@@ -118,7 +118,7 @@ export default function MyCarScreen() {
           setVehicle(null);
         } else {
           setFailure(
-            e instanceof Error && e.message ? e.message : "We could not load your car just now."
+            e instanceof Error && e.message ? e.message : t("car.loadFailSoft")
           );
         }
       } finally {
@@ -152,7 +152,7 @@ export default function MyCarScreen() {
       title={
         vehicle?.vehicle_model
           ? `${vehicle.vehicle_model.make} ${vehicle.vehicle_model.model}`
-          : "My car"
+          : t("car.myCar")
       }
       subtitle={vehicle?.reg_number ?? vehicle?.vin ?? undefined}
     />
@@ -199,13 +199,13 @@ export default function MyCarScreen() {
         onPress={() =>
           booked?.appointment_id
             ? navigation.navigate("Appointment", { appointmentId: booked.appointment_id })
-            : goTab("Service")
+            : goTab(t("car.service"))
         }
         accessibilityRole="button"
         accessibilityLabel={
           booked
-            ? `Service booked for ${fmtDate(booked.date)}. Opens your appointment.`
-            : `Next service due ${fmtRange(due.due_from, due.due_to)}. Opens service booking.`
+            ? t("car.a11yBooked", { date: fmtDate(booked.date) })
+            : t("car.a11yDue", { range: fmtRange(due.due_from, due.due_to) })
         }
       >
         <Card variant={due.overdue ? "danger" : "highlight"}>
@@ -223,7 +223,7 @@ export default function MyCarScreen() {
                   { color: booked ? colors.teal : colors.textMuted },
                 ]}
               >
-                {booked ? "Booked" : due.overdue ? "Overdue" : "Estimated"}
+                {booked ? t("home.booked") : due.overdue ? t("car.overdue") : t("car.estimated")}
               </Text>
             </View>
           </View>
@@ -247,8 +247,8 @@ export default function MyCarScreen() {
               </Text>
               <Text style={styles.bodyText}>
                 {due.limit === "distance"
-                  ? "Distance comes first at the rate you drive."
-                  : "Time comes first — a year since your last service."}
+                  ? t("car.distanceFirst")
+                  : t("car.timeFirst")}
               </Text>
             </>
           )}
@@ -256,7 +256,7 @@ export default function MyCarScreen() {
           <View style={styles.cardFoot}>
             <WhyChip ruleIds={due.rule_ids} plain={due.plain} />
             <View style={styles.footLink}>
-              <Text style={styles.link}>{booked ? "See the visit" : "Book a slot"}</Text>
+              <Text style={styles.link}>{booked ? t("car.seeVisit") : t("car.bookSlot")}</Text>
               <Ionicons name="chevron-forward" size={14} color={colors.teal} />
             </View>
           </View>
@@ -277,38 +277,38 @@ export default function MyCarScreen() {
     onwardCards.push({
       key: "health",
       icon: "pulse-outline",
-      title: "How every part is holding up",
+      title: t("car.howParts"),
       body: "Tyres, brakes, battery and the rest — what was measured, and what to look at next.",
       onPress: () => navigation.navigate("VehicleProfile"),
     });
     onwardCards.push({
       key: "warranty",
       icon: "shield-checkmark-outline",
-      title: "Warranty",
+      title: t("warr.title"),
       body: vehicle.warranty_expiry_date
         ? `Cover runs to ${fmtDate(vehicle.warranty_expiry_date)}${
             vehicle.warranty_distance_km ? ` or ${fmtKm(vehicle.warranty_distance_km)}` : ""
           }, whichever comes first.`
-        : "What is covered, what is not, and what you can add.",
-      onPress: () => navigation.navigate("Warranty"),
+        : t("car.warrantyNote"),
+      onPress: () => navigation.navigate(t("warr.title")),
     });
     onwardCards.push({
       key: "documents",
       icon: "document-text-outline",
-      title: "Papers",
+      title: t("car.papers"),
       body: "Insurance, registration, pollution certificate and the rest, with their expiry dates.",
       onPress: () => navigation.navigate("Documents", { vehicleId: vehicle.id }),
     });
     onwardCards.push({
       key: "timeline",
       icon: "calendar-outline",
-      title: "Everything that has happened",
+      title: t("car.everything"),
       body:
         vehicle.repair_orders.length > 0
           ? `${vehicle.repair_orders.length} workshop ${
               vehicle.repair_orders.length === 1 ? "visit" : "visits"
             } on record, and what is coming up.`
-          : "Nothing on record yet. What is coming up is here too.",
+          : t("car.nothingRecord"),
       onPress: () => navigation.navigate("Timeline"),
     });
   }
@@ -333,7 +333,7 @@ export default function MyCarScreen() {
               onPress={refresh}
               activeOpacity={0.8}
               accessibilityRole="button"
-              accessibilityLabel="Try loading your car again"
+              accessibilityLabel={t("car.a11yRetry")}
             >
               <Ionicons name="refresh" size={15} color={colors.teal} />
               <Text style={styles.retryText}>{t("cases.tryAgain")}</Text>

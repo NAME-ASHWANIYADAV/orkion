@@ -61,7 +61,7 @@ export default function AppointmentScreen() {
 
   const load = useCallback(async () => {
     if (!appointmentId) {
-      setError("We were not told which booking to open.");
+      setError(t("appt.noId"));
       setLoading(false);
       return;
     }
@@ -76,7 +76,7 @@ export default function AppointmentScreen() {
         setReminder(null);
       }
     } catch (e: any) {
-      setError(e?.message ?? "We could not open this booking.");
+      setError(e?.message ?? t("appt.openFail"));
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -90,7 +90,7 @@ export default function AppointmentScreen() {
   const openMaps = (url?: string | null) => {
     if (!url) return;
     Linking.openURL(url).catch(() =>
-      Alert.alert("Could not open Maps", "No maps app answered on this phone.")
+      Alert.alert(t("common.mapsFail"), t("common.noMaps"))
     );
   };
 
@@ -105,7 +105,7 @@ export default function AppointmentScreen() {
       const data = await service.slots(appointment.vehicle.id);
       setSlots(data.slots);
     } catch (e: any) {
-      Alert.alert("We could not load free times", e?.message ?? "Please try again in a moment.");
+      Alert.alert(t("appt.slotsFail"), e?.message ?? t("common.tryAgainSoon"));
       setMoving(false);
     } finally {
       setSlotsLoading(false);
@@ -121,7 +121,7 @@ export default function AppointmentScreen() {
       setMoving(false);
       setNewSlotId(null);
       setNote(
-        `Moved to ${fmtDate(updated.appointment_date ?? updated.slot?.date)}` +
+        t("appt.movedTo", { date: fmtDate(updated.appointment_date ?? updated.slot?.date) }) +
           `${updated.slot_time ? ` at ${fmtTime(updated.slot_time)}` : ""}.`
       );
       try {
@@ -130,7 +130,7 @@ export default function AppointmentScreen() {
         setReminder(null);
       }
     } catch (e: any) {
-      Alert.alert("We could not move it", e?.message ?? "Call the store and we will sort it out.");
+      Alert.alert(t("appt.moveFail"), e?.message ?? t("common.callStore"));
     } finally {
       setWorking(false);
     }
@@ -146,20 +146,20 @@ export default function AppointmentScreen() {
         appointment.appointment_date ?? appointment.slot?.date
       )}. The time goes back to the workshop board.`,
       [
-        { text: "Keep it", style: "cancel" },
+        { text: t("appt.keepIt"), style: "cancel" },
         {
-          text: "Cancel the visit",
+          text: t("appt.cancelIt"),
           style: "destructive",
           onPress: async () => {
             setWorking(true);
             try {
               const updated = await service.cancel(appointment.id);
               setAppointment(updated);
-              setNote("This visit is cancelled. You can book another whenever you are ready.");
+              setNote(t("appt.cancelled"));
             } catch (e: any) {
               Alert.alert(
-                "We could not cancel it",
-                e?.message ?? "Call the store and we will sort it out."
+                t("appt.cancelFail"),
+                e?.message ?? t("common.callStore")
               );
             } finally {
               setWorking(false);
@@ -181,7 +181,7 @@ export default function AppointmentScreen() {
         <ServerBanner />
         <View style={styles.content}>
           <Card variant="danger">
-            <Text style={styles.body}>{error ?? "We could not open this booking."}</Text>
+            <Text style={styles.body}>{error ?? t("appt.openFail")}</Text>
           </Card>
           <Button label={t("appt.tryAgain")} variant="secondary" onPress={load} style={styles.block} />
         </View>
@@ -223,7 +223,7 @@ export default function AppointmentScreen() {
           </View>
           <Text style={styles.heading}>{fmtDate(date)}</Text>
           <Text style={styles.body}>
-            {time ? fmtTime(time) : "The workshop will confirm your time"}
+            {time ? fmtTime(time) : t("appt.willConfirm")}
           </Text>
           <Text style={styles.muted}>
             {appointment.vehicle.label}
@@ -257,8 +257,8 @@ export default function AppointmentScreen() {
               </Text>
               <Text style={styles.muted}>
                 {driveMinutes != null
-                  ? `About ${driveMinutes} minutes from your address, plus ten minutes.`
-                  : "That allows for the drive and ten minutes to spare."}
+                  ? t("appt.driveMins", { n: driveMinutes })
+                  : t("appt.driveSpare")}
               </Text>
             </>
           ) : (
@@ -298,7 +298,7 @@ export default function AppointmentScreen() {
               </View>
             ))}
             <Text style={styles.muted}>
-              {`Applied from your ${fmtLabel(appointment.benefits[0].tier)} tier.`}
+              {t("appt.fromTier", { tier: fmtLabel(appointment.benefits[0].tier) })}
             </Text>
           </Card>
         ) : null}
@@ -314,7 +314,7 @@ export default function AppointmentScreen() {
                   {line.reason ? <Text style={styles.muted}>{line.reason}</Text> : null}
                 </View>
                 <Text style={styles.value}>
-                  {line.price != null ? fmtRupees(line.price) : "Quoted at the store"}
+                  {line.price != null ? fmtRupees(line.price) : t("appt.quoted")}
                 </Text>
               </View>
             ))}

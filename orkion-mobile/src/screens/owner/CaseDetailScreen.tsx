@@ -28,7 +28,7 @@ import Card from "@/components/Card";
 import Header from "@/components/Header";
 import ServerBanner from "@/components/ServerBanner";
 import { fmtDate, fmtLabel, fmtRelative, fmtTime } from "@/lib/format";
-import { useI18n } from "@/i18n";
+import { t as tr, useI18n } from "@/i18n";
 import { colors, radius, spacing, typography } from "@/theme";
 
 /* ------------------------------------------------------------------ shapes */
@@ -80,10 +80,10 @@ interface CaseDetailResponse extends CaseRecord {
 /* ----------------------------------------------------------------- helpers */
 
 const STATUS_WORDS: Record<string, string> = {
-  open: "Open",
-  in_progress: "Being looked at",
-  resolved: "Fixed, waiting on you",
-  closed: "Closed",
+  open: "st.open",
+  in_progress: "st.inProgress",
+  resolved: "st.resolved",
+  closed: "st.closed",
 };
 
 const STATUS_COLOURS: Record<string, string> = {
@@ -94,23 +94,23 @@ const STATUS_COLOURS: Record<string, string> = {
 };
 
 const TYPE_WORDS: Record<string, string> = {
-  complaint: "Complaint",
-  handoff: "You asked for a person",
-  question: "Question",
+  complaint: "ty.complaint",
+  handoff: "ty.handoff",
+  question: "ty.question",
 };
 
 /** What each step in the history means, said the way an advisor would say it. */
 const EVENT_WORDS: Record<string, string> = {
-  open: "You raised this",
-  in_progress: "Your dealer started on it",
-  resolved: "Your dealer says it is fixed",
-  closed: "Closed",
+  open: "case.ev.open",
+  in_progress: "case.ev.inProgress",
+  resolved: "case.ev.resolved",
+  closed: "case.ev.closed",
 };
 
 function who(event: CaseEventRow): string {
   if (event.actor_type === "owner") return "You";
   if (event.actor_type === "ai" || event.actor_type === "system") return "ORKION";
-  return event.actor_name ?? "Your dealer";
+  return event.actor_name ?? tr("case.yourDealer");
 }
 
 function daysAwayWords(days: number | null): string {
@@ -174,7 +174,7 @@ export default function CaseDetailScreen() {
           setMissing(true);
           setError(null);
         } else if (mode === "first") {
-          setError(e instanceof Error ? e.message : "We could not open this case.");
+          setError(e instanceof Error ? e.message : t("case.openFail"));
         }
       } finally {
         setLoading(false);
@@ -210,7 +210,7 @@ export default function CaseDetailScreen() {
       load("quiet");
     } catch (e) {
       setConfirmError(
-        e instanceof Error ? e.message : "We could not record that just now. Please try again."
+        e instanceof Error ? e.message : t("case.recordFail")
       );
     } finally {
       setConfirming(false);
@@ -277,7 +277,7 @@ export default function CaseDetailScreen() {
       style={styles.screen}
       behavior={Platform.OS === "ios" ? "padding" : undefined}
     >
-      <Header title={t("case.title")} subtitle={TYPE_WORDS[detail.case_type ?? ""] ?? undefined} />
+      <Header title={t("case.title")} subtitle={TYPE_WORDS[detail.case_type ?? ""] ? t(TYPE_WORDS[detail.case_type ?? ""]) : undefined} />
       <ServerBanner />
 
       <ScrollView
@@ -292,7 +292,7 @@ export default function CaseDetailScreen() {
           <View style={styles.metaRow}>
             <View style={[styles.dot, { backgroundColor: colour }]} />
             <Text style={[styles.status, { color: colour }]}>
-              {STATUS_WORDS[detail.status] ?? "Open"}
+              {t(STATUS_WORDS[detail.status] ?? "st.open")}
             </Text>
             <Text style={styles.meta}>Raised {fmtRelative(detail.created_at)}</Text>
           </View>
@@ -330,7 +330,7 @@ export default function CaseDetailScreen() {
               placeholder={t("case.notePh")}
               placeholderTextColor={colors.textFaint}
               multiline
-              accessibilityLabel="Anything to add"
+              accessibilityLabel={t("case.a11yAdd")}
             />
             {confirmError ? <Text style={styles.errorText}>{confirmError}</Text> : null}
             <Button
@@ -415,7 +415,7 @@ export default function CaseDetailScreen() {
                 </View>
                 <View style={styles.eventBody}>
                   <Text style={styles.eventTitle}>
-                    {EVENT_WORDS[event.status] ?? fmtLabel(event.status)}
+                    {event.status in EVENT_WORDS ? t(EVENT_WORDS[event.status]) : fmtLabel(event.status)}
                   </Text>
                   <Text style={styles.eventMeta}>
                     {who(event)} · {fmtDate(event.created_at)} · {fmtRelative(event.created_at)}

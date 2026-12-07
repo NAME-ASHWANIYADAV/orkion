@@ -116,7 +116,7 @@ export default function PrivacyScreen() {
     try {
       setWhy(await privacy.why(decisionId));
     } catch (e: any) {
-      Alert.alert("Could not open the reason", e?.message ?? "Please try again.");
+      Alert.alert(t("privacy.reasonFail"), e?.message ?? t("common.tryAgain2"));
     } finally {
       setWhyLoading(false);
     }
@@ -127,7 +127,7 @@ export default function PrivacyScreen() {
     try {
       setExportLines(summariseExport(await privacy.exportAll()));
     } catch (e: any) {
-      Alert.alert("Could not export", e?.message ?? "Please try again.");
+      Alert.alert(t("privacy.exportFail"), e?.message ?? t("common.tryAgain2"));
     } finally {
       setExporting(false);
     }
@@ -135,7 +135,7 @@ export default function PrivacyScreen() {
 
   const confirmDelete = () => {
     Alert.alert(
-      "Delete everything we hold on you?",
+      t("privacy.deleteQ"),
       "This cannot be undone. Your drives, messages, decisions and scanned document details are deleted, your name and contact details are anonymised, and you are signed out.",
       [
         { text: t("common.cancel"), style: "cancel" },
@@ -149,7 +149,7 @@ export default function PrivacyScreen() {
     try {
       setDeleted(await privacy.deleteMyData());
     } catch (e: any) {
-      Alert.alert("Could not delete", e?.message ?? "Please try again.");
+      Alert.alert(t("privacy.deleteFail"), e?.message ?? t("common.tryAgain2"));
     } finally {
       setDeleting(false);
     }
@@ -326,7 +326,7 @@ export default function PrivacyScreen() {
                     entry.granted ? styles.pillGranted : styles.pillWithdrawn,
                   ]}
                 >
-                  {entry.granted ? "Granted" : "Withdrawn"}
+                  {entry.granted ? t("privacy.granted") : t("privacy.withdrawn")}
                 </Text>
               </View>
             ))
@@ -348,7 +348,7 @@ export default function PrivacyScreen() {
             ))
           ) : null}
           <Button
-            label={exportLines ? "Export again" : "Export my data"}
+            label={exportLines ? t("privacy.exportAgain") : "Export my data"}
             variant="secondary"
             onPress={runExport}
             loading={exporting}
@@ -373,7 +373,7 @@ export default function PrivacyScreen() {
             autoCapitalize="characters"
             autoCorrect={false}
             style={styles.input}
-            accessibilityLabel="Type DELETE to confirm"
+            accessibilityLabel={t("privacy.typeConfirm")}
           />
           <Button
             label={t("privacy.deleteBtn")}

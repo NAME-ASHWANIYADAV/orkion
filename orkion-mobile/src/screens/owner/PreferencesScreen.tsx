@@ -18,7 +18,7 @@ import Card from "@/components/Card";
 import Header from "@/components/Header";
 import Button from "@/components/Button";
 import Spinner from "@/components/Spinner";
-import { useI18n } from "@/i18n";
+import { t as tr, useI18n } from "@/i18n";
 import { currentPermission, registerForPush } from "@/lib/push";
 import { fmtLabel, fmtTime } from "@/lib/format";
 import { colors, radius, spacing, typography } from "@/theme";
@@ -36,52 +36,51 @@ import { colors, radius, spacing, typography } from "@/theme";
 type PurposeKey = "offers" | "service" | "driving_insights";
 type ChannelKey = "whatsapp" | "email" | "sms" | "push";
 
-const PURPOSES: Array<{ key: PurposeKey; title: string; stops: string }> = [
+const purposes = (): Array<{ key: PurposeKey; title: string; stops: string }> => [
   {
     key: "offers",
-    title: "Offers and accessory suggestions",
-    stops:
-      "Off stops accessory offers, discounts and trade-in suggestions. Service reminders and safety recalls still reach you.",
+    title: tr("purpose.offers"),
+    stops: tr("purpose.offersStops"),
   },
   {
     key: "service",
-    title: "Service reminders and booking updates",
-    stops:
-      "Off stops due-date reminders, the day-before note and booking confirmations. You can still book a visit yourself.",
+    title: tr("purpose.service"),
+    stops: tr("purpose.serviceStops"),
   },
   {
     key: "driving_insights",
-    title: "Using how you drive to time your service",
-    stops:
-      "Off deletes the drives we hold and stops weekly km, road mix and traffic being shown or used. Service timing falls back to the standard interval.",
+    title: tr("purpose.insights"),
+    stops: tr("purpose.insightsStops"),
   },
 ];
 
-const CHANNELS: Array<{ key: ChannelKey; title: string; detail: string }> = [
-  { key: "whatsapp", title: "WhatsApp", detail: "Reminders and replies on WhatsApp" },
-  { key: "email", title: "Email", detail: "A written record you can keep" },
-  { key: "sms", title: "SMS", detail: "Works without data" },
-  { key: "push", title: "Push on this phone", detail: "Needs the phone's own notification permission" },
+const channels = (): Array<{ key: ChannelKey; title: string; detail: string }> => [
+  { key: "whatsapp", title: tr("ch.whatsapp"), detail: tr("ch.whatsappNote") },
+  { key: "email", title: tr("ch.email"), detail: tr("ch.emailNote") },
+  { key: "sms", title: tr("ch.sms"), detail: tr("ch.smsNote") },
+  { key: "push", title: tr("ch.push"), detail: tr("ch.pushNote") },
 ];
 
 const CHANGED_LABELS: Record<string, string> = {
-  offers: "offers",
-  service: "service reminders",
-  driving_insights: "driving insights",
-  "channel.whatsapp": "WhatsApp",
-  "channel.email": "email",
-  "channel.sms": "SMS",
-  "channel.push": "push",
-  preferred_channel: "preferred channel",
-  quiet_hours_start: "quiet hours start",
-  quiet_hours_end: "quiet hours end",
-  topics: "topics",
-  language: "language",
-  address: "address",
+  offers: "chg.offers",
+  service: "chg.service",
+  driving_insights: "chg.insights",
+  "channel.whatsapp": "ch.whatsapp",
+  "channel.email": "ch.email",
+  "channel.sms": "ch.sms",
+  "channel.push": "chg.push",
+  preferred_channel: "chg.preferred",
+  quiet_hours_start: "chg.quietStart",
+  quiet_hours_end: "chg.quietEnd",
+  topics: "chg.topics",
+  language: "chg.language",
+  address: "chg.address",
 };
 
 const describeChanged = (changed: string[]): string =>
-  changed.map((key) => CHANGED_LABELS[key] ?? fmtLabel(key).toLowerCase()).join(", ");
+  changed
+    .map((key) => (CHANGED_LABELS[key] ? tr(CHANGED_LABELS[key]) : fmtLabel(key).toLowerCase()))
+    .join(", ");
 
 const hourLabel = (hour: number) => fmtTime(`${String(hour).padStart(2, "0")}:00:00`);
 
@@ -136,7 +135,7 @@ export default function PreferencesScreen() {
         }
         setPushPerm(perm);
       } catch (e: any) {
-        Alert.alert("Could not load your settings", e?.message ?? "Please try again.");
+        Alert.alert(t("pref.loadFailT"), e?.message ?? t("common.tryAgain2"));
       } finally {
         setLoading(false);
       }
@@ -152,8 +151,8 @@ export default function PreferencesScreen() {
       apply(res);
       const changed = res.changed ?? [];
       let message = changed.length
-        ? `Saved: ${describeChanged(changed)}.`
-        : "Nothing to change — that was already the setting.";
+        ? t("pref.saved", { what: describeChanged(changed) })
+        : t("pref.noChange");
       const purged = res.usage_purged;
       if (purged) {
         message += ` ${purged.trips_deleted} stored ${
@@ -163,7 +162,7 @@ export default function PreferencesScreen() {
       setNote(message);
       return true;
     } catch (e: any) {
-      Alert.alert("Could not save", e?.message ?? "Please try again.");
+      Alert.alert(t("pref.saveFail"), e?.message ?? t("common.tryAgain2"));
       return false;
     } finally {
       setSaving(false);
@@ -194,7 +193,7 @@ export default function PreferencesScreen() {
         "This phone refused notifications, so push stays off. You can allow them in the phone's own settings and try again."
       );
       Alert.alert(
-        "Notifications are off on this phone",
+        t("pref.notifOff"),
         registration.reason ??
           "Android did not grant notification permission, so no reminder could arrive. Push is left off."
       );
@@ -214,8 +213,8 @@ export default function PreferencesScreen() {
     if (!prefs) return;
     if (!prefs.channels?.[key]) {
       Alert.alert(
-        "That channel is switched off",
-        `Turn ${CHANNELS.find((c) => c.key === key)?.title ?? key} on above before making it your preferred channel.`
+        t("pref.channelOff"),
+        `Turn ${channels().find((c) => c.key === key)?.title ?? key} on above before making it your preferred channel.`
       );
       return;
     }
@@ -237,10 +236,10 @@ export default function PreferencesScreen() {
         topics?: Record<string, boolean>;
       };
       if (res?.topics) setTopics(res.topics);
-      setNote(`Saved: ${(topicLabels[key] ?? fmtLabel(key)).toLowerCase()}.`);
+      setNote(t("pref.saved", { what: (topicLabels[key] ?? fmtLabel(key)).toLowerCase() }));
     } catch (e: any) {
       setTopics(before);
-      Alert.alert("Could not save", e?.message ?? "Please try again.");
+      Alert.alert(t("pref.saveFail"), e?.message ?? t("common.tryAgain2"));
     }
   };
 
@@ -300,12 +299,12 @@ export default function PreferencesScreen() {
           <Text style={styles.sectionSub}>
             Each one says what turning it off actually stops. Safety recalls always reach you.
           </Text>
-          {PURPOSES.map((purpose, index) => {
+          {purposes().map((purpose, index) => {
             const value = Boolean(prefs.purposes?.[purpose.key]);
             return (
               <View
                 key={purpose.key}
-                style={[styles.row, index === PURPOSES.length - 1 && styles.rowLast]}
+                style={[styles.row, index === purposes().length - 1 && styles.rowLast]}
               >
                 <View style={styles.rowText}>
                   <Text style={styles.rowTitle}>
@@ -351,13 +350,13 @@ export default function PreferencesScreen() {
           <Text style={styles.sectionSub}>
             Switch off a channel and nothing goes out on it, whatever the topic.
           </Text>
-          {CHANNELS.map((channel, index) => {
+          {channels().map((channel, index) => {
             const value = Boolean(prefs.channels?.[channel.key]);
             const isPush = channel.key === "push";
             return (
               <View
                 key={channel.key}
-                style={[styles.row, index === CHANNELS.length - 1 && styles.rowLast]}
+                style={[styles.row, index === channels().length - 1 && styles.rowLast]}
               >
                 <View style={styles.rowText}>
                   <Text style={styles.rowTitle}>{channel.title}</Text>
@@ -377,10 +376,10 @@ export default function PreferencesScreen() {
                       ]}
                     >
                       {pushPerm === "granted"
-                        ? "This phone allows notifications"
+                        ? t("pref.notifAllowed")
                         : pushPerm === "denied"
-                        ? "This phone is blocking notifications — allow them in the phone's settings"
-                        : "This phone has not been asked yet"}
+                        ? t("pref.notifBlocked")
+                        : t("pref.notifUnasked")}
                     </Text>
                   ) : null}
                 </View>
@@ -403,7 +402,7 @@ export default function PreferencesScreen() {
             Where we go first when something matters. The others stay as a fallback.
           </Text>
           <View style={styles.chipRow}>
-            {CHANNELS.map((channel) => {
+            {channels().map((channel) => {
               const active = prefs.preferred_channel === channel.key;
               const off = !prefs.channels?.[channel.key];
               return (
@@ -411,7 +410,7 @@ export default function PreferencesScreen() {
                   key={channel.key}
                   onPress={() => pickPreferred(channel.key)}
                   accessibilityRole="button"
-                  accessibilityLabel={`Make ${channel.title} the preferred channel`}
+                  accessibilityLabel={t("pref.a11yPrefer", { ch: channel.title })}
                   accessibilityState={{ selected: active, disabled: off }}
                   style={[styles.chip, active && styles.chipActive, off && styles.chipOff]}
                 >
@@ -432,8 +431,8 @@ export default function PreferencesScreen() {
           </Text>
           {(
             [
-              { which: "start" as const, title: "Quiet from", value: quietStart },
-              { which: "end" as const, title: "Quiet until", value: quietEnd },
+              { which: "start" as const, title: t("pref.quietFrom"), value: quietStart },
+              { which: "end" as const, title: t("pref.quietUntil"), value: quietEnd },
             ]
           ).map((picker) => (
             <View key={picker.which} style={styles.stepperRow}>
@@ -442,7 +441,7 @@ export default function PreferencesScreen() {
                 <TouchableOpacity
                   onPress={() => nudgeQuiet(picker.which, -1)}
                   accessibilityRole="button"
-                  accessibilityLabel={`An hour earlier for ${picker.title.toLowerCase()}`}
+                  accessibilityLabel={t("pref.a11yEarlier", { what: picker.title.toLowerCase() })}
                   style={styles.stepBtn}
                 >
                   <Ionicons name="remove" size={16} color={colors.teal} />
@@ -453,7 +452,7 @@ export default function PreferencesScreen() {
                 <TouchableOpacity
                   onPress={() => nudgeQuiet(picker.which, 1)}
                   accessibilityRole="button"
-                  accessibilityLabel={`An hour later for ${picker.title.toLowerCase()}`}
+                  accessibilityLabel={t("pref.a11yLater", { what: picker.title.toLowerCase() })}
                   style={styles.stepBtn}
                 >
                   <Ionicons name="add" size={16} color={colors.teal} />
@@ -519,7 +518,7 @@ export default function PreferencesScreen() {
                   key={language.code}
                   onPress={() => pickLanguage(language.code, language.label, language.native)}
                   accessibilityRole="button"
-                  accessibilityLabel={`Use ${language.label}`}
+                  accessibilityLabel={t("pref.a11yUseLang", { lang: language.label })}
                   accessibilityState={{ selected: active }}
                   style={[styles.chip, active && styles.chipActive]}
                 >
@@ -548,7 +547,7 @@ export default function PreferencesScreen() {
             placeholder={t("pref.addrPh1")}
             placeholderTextColor={colors.textFaint}
             style={styles.input}
-            accessibilityLabel="Street address"
+            accessibilityLabel={t("pref.streetAddr")}
           />
           <TextInput
             value={city}

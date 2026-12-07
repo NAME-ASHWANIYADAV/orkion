@@ -35,15 +35,15 @@ import Card from "@/components/Card";
 import Header from "@/components/Header";
 import ServerBanner from "@/components/ServerBanner";
 import { fmtRelative } from "@/lib/format";
-import { useI18n } from "@/i18n";
+import { t as tr, useI18n } from "@/i18n";
 import { colors, radius, spacing, typography } from "@/theme";
 
 /** The four states a case can be in, as a person would say them. */
 const STATUS_WORDS: Record<string, string> = {
-  open: "Open",
-  in_progress: "Being looked at",
-  resolved: "Fixed, waiting on you",
-  closed: "Closed",
+  open: "st.open",
+  in_progress: "st.inProgress",
+  resolved: "st.resolved",
+  closed: "st.closed",
 };
 
 const STATUS_COLOURS: Record<string, string> = {
@@ -54,9 +54,9 @@ const STATUS_COLOURS: Record<string, string> = {
 };
 
 const TYPE_WORDS: Record<string, string> = {
-  complaint: "Complaint",
-  handoff: "You asked for a person",
-  question: "Question",
+  complaint: "ty.complaint",
+  handoff: "ty.handoff",
+  question: "ty.question",
 };
 
 /**
@@ -78,7 +78,7 @@ function vehicleLabel(vehicle: Vehicle): string {
 }
 
 function statusWord(status: string): string {
-  return STATUS_WORDS[status] ?? "Open";
+  return tr(STATUS_WORDS[status] ?? "st.open");
 }
 
 export default function CasesScreen() {
@@ -115,7 +115,7 @@ export default function CasesScreen() {
         setCaseList([]);
         setError(null);
       } else {
-        setError(e instanceof Error ? e.message : "We could not load your cases.");
+        setError(e instanceof Error ? e.message : t("cases.loadFail"));
       }
       // Whatever failed, the rows already on screen stay on screen.
     } finally {
@@ -162,7 +162,7 @@ export default function CasesScreen() {
   const submit = useCallback(async () => {
     const heading = title.trim();
     if (!heading) {
-      setFormError("Please say in a line what went wrong.");
+      setFormError(t("cases.sayLine"));
       return;
     }
     setSubmitting(true);
@@ -181,7 +181,7 @@ export default function CasesScreen() {
       load("refresh");
     } catch (e) {
       setFormError(
-        e instanceof Error ? e.message : "We could not log that just now. Please try again."
+        e instanceof Error ? e.message : t("cases.logFail")
       );
     } finally {
       setSubmitting(false);
@@ -310,13 +310,13 @@ export default function CasesScreen() {
           behavior={Platform.OS === "ios" ? "padding" : undefined}
         >
           <Header
-            title={raised ? "Logged" : "Raise a complaint"}
+            title={raised ? t("cases.logged") : t("cases.raise")}
             showBack={false}
             right={
               <TouchableOpacity
                 onPress={closeForm}
                 accessibilityRole="button"
-                accessibilityLabel="Close"
+                accessibilityLabel={t("common.close")}
                 hitSlop={8}
               >
                 <Ionicons name="close" size={24} color={colors.textMuted} />
@@ -354,7 +354,7 @@ export default function CasesScreen() {
                 onChangeText={setTitle}
                 placeholder={t("cases.ph1")}
                 placeholderTextColor={colors.textFaint}
-                accessibilityLabel="What went wrong"
+                accessibilityLabel={t("cases.a11yWhat")}
               />
 
               <Text style={[styles.fieldLabel, styles.fieldSpaced]}>
@@ -367,7 +367,7 @@ export default function CasesScreen() {
                 placeholder={t("cases.ph2")}
                 placeholderTextColor={colors.textFaint}
                 multiline
-                accessibilityLabel="Anything else we should know"
+                accessibilityLabel={t("cases.a11yElse")}
               />
 
               {vehicleList.length > 0 ? (

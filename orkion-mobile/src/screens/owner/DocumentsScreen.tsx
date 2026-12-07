@@ -38,7 +38,7 @@ import Card from "@/components/Card";
 import Header from "@/components/Header";
 import ServerBanner from "@/components/ServerBanner";
 import { fmtDate, fmtLabel } from "@/lib/format";
-import { useI18n } from "@/i18n";
+import { t, useI18n } from "@/i18n";
 import { colors, radius, spacing, typography } from "@/theme";
 
 const DOC_ICONS: Record<string, string> = {
@@ -58,9 +58,11 @@ const DOC_ICONS: Record<string, string> = {
  */
 const CONFIDENCE_FLOOR = 0.75;
 
-const MONTHS = [
-  "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+const MONTH_KEYS = [
+  "fmt.jan", "fmt.feb", "fmt.mar", "fmt.apr", "fmt.may", "fmt.jun",
+  "fmt.jul", "fmt.aug", "fmt.sep", "fmt.oct", "fmt.nov", "fmt.dec",
 ];
+
 
 type Section = { key: string; title: string; note: string; docs: DocumentItem[] };
 
@@ -76,20 +78,20 @@ function groupDocs(docs: DocumentItem[]): Section[] {
   return [
     {
       key: "expired",
-      title: "Out of date",
-      note: "Driving without these is the kind of thing that costs money at a check post.",
+      title: t("doc.outOfDate"),
+      note: t("doc.outOfDateNote"),
       docs: expired,
     },
     {
       key: "live",
-      title: "Running out next",
-      note: "Soonest first.",
+      title: t("doc.runningOut"),
+      note: t("doc.soonest"),
       docs: live,
     },
     {
       key: "undated",
-      title: "No expiry date",
-      note: "These do not lapse, so there is nothing to chase.",
+      title: t("doc.noExpiry"),
+      note: t("doc.noExpiryNote"),
       docs: undated,
     },
   ].filter((s) => s.docs.length > 0);
@@ -97,16 +99,19 @@ function groupDocs(docs: DocumentItem[]): Section[] {
 
 /** The expiry in words, taken from the server's own day count. */
 function expiryLine(doc: DocumentItem): string {
-  if (!doc.expiry_date) return "No expiry date on this one.";
+  if (!doc.expiry_date) return t("doc.noExpiryOne");
   const when = fmtDate(doc.expiry_date);
   const days = doc.days_to_expiry;
-  if (days == null) return `Expires ${when}.`;
+  if (days == null) return t("doc.expires", { when });
   if (days < 0) {
     const n = Math.abs(days);
-    return `Expired ${when} — ${n} ${n === 1 ? "day" : "days"} ago.`;
+    return t("doc.expiredAgo", { when, n: t(n === 1 ? "fmt.day" : "fmt.days", { n }) });
   }
-  if (days === 0) return `Expires today, ${when}.`;
-  return `Expires ${when} — in ${days} ${days === 1 ? "day" : "days"}.`;
+  if (days === 0) return t("doc.expiresToday", { when });
+  return t("doc.expiresIn", {
+    when,
+    rel: t("fmt.in", { unit: t(days === 1 ? "fmt.day" : "fmt.days", { n: days }) }),
+  });
 }
 
 /** The second line: who issued it and its number, when we have them. */
@@ -151,7 +156,7 @@ export default function DocumentsScreen() {
         setFailure(
           e instanceof Error && e.message
             ? e.message
-            : "We could not open your glovebox just now."
+            : t("doc.loadFailSoft")
         );
       }
     } finally {
@@ -181,7 +186,7 @@ export default function DocumentsScreen() {
       const link = await documents.open(doc.id);
       if (!link?.url) {
         Alert.alert(
-          "Nothing to open yet",
+          t("doc.nothingOpen"),
           "This paper is on your list, but no scan of it has been filed. Add a photo or a PDF and it will open from here."
         );
         return;
@@ -192,19 +197,19 @@ export default function DocumentsScreen() {
       );
       if (!opened) {
         Alert.alert(
-          "We could not open it",
+          t("doc.openFail"),
           "Your phone would not open the link. The link is only good for ten minutes, so try again from here rather than from an old one."
         );
         return;
       }
       if (!link.has_file) {
         Alert.alert(
-          "This is a stand-in",
+          t("doc.standIn"),
           "No scan of your own paper is filed yet, so a placeholder opened instead. Add a photo or a PDF to replace it."
         );
       }
     } catch (e: any) {
-      Alert.alert("We could not open it", e?.message ?? "Please try again in a moment.");
+      Alert.alert(t("doc.openFail"), e?.message ?? t("common.tryAgainSoon"));
     } finally {
       setBusyId(null);
     }
@@ -217,22 +222,22 @@ export default function DocumentsScreen() {
     try {
       const r = await documents.renew(doc.id);
       const lines = [
-        r.issuer ? `Issued by ${r.issuer}.` : null,
+        r.issuer ? t("doc.issuedBy", { who: r.issuer }) : null,
         r.expiry_date
           ? r.is_expired
-            ? `It ran out on ${fmtDate(r.expiry_date)}.`
-            : `It runs out on ${fmtDate(r.expiry_date)}.`
+            ? t("doc.ranOut", { date: fmtDate(r.expiry_date) })
+            : t("doc.runsOut", { date: fmtDate(r.expiry_date) })
           : null,
         r.reminder_queued
           ? "A reminder is already waiting to go out to you, so you will not need to remember this."
-          : "No reminder is queued for this one yet.",
-        "We will open the renewal page next.",
+          : t("doc.noReminder"),
+        t("doc.willOpenRenewal"),
       ].filter(Boolean) as string[];
 
-      Alert.alert(`Renew your ${fmtLabel(r.doc_type).toLowerCase()}`, lines.join("\n\n"), [
+      Alert.alert(t("doc.renewYour", { name: fmtLabel(r.doc_type).toLowerCase() }), lines.join("\n\n"), [
         { text: "Not now", style: "cancel" },
         {
-          text: "Open the page",
+          text: t("doc.openPage"),
           onPress: async () => {
             const opened = await Linking.openURL(r.renewal_url).then(
               () => true,
@@ -240,7 +245,7 @@ export default function DocumentsScreen() {
             );
             if (!opened) {
               Alert.alert(
-                "We could not open the renewal page",
+                t("doc.renewPageFail"),
                 "Your phone would not open the link. You can search for the issuer's own site and renew there."
               );
             }
@@ -248,7 +253,7 @@ export default function DocumentsScreen() {
         },
       ]);
     } catch (e: any) {
-      Alert.alert("We could not start the renewal", e?.message ?? "Please try again.");
+      Alert.alert(t("doc.renewStartFail"), e?.message ?? t("common.tryAgain2"));
     } finally {
       setBusyId(null);
     }
@@ -279,7 +284,7 @@ export default function DocumentsScreen() {
       const y = Number(year);
       if (!d || !m || !y || d > 31 || m > 12 || year.length !== 4) {
         Alert.alert(
-          "Check the date",
+          t("doc.checkDate"),
           "Please give the day, the month as a number from 1 to 12, and the four-digit year — for example 28, 7, 2027."
         );
         return;
@@ -297,11 +302,11 @@ export default function DocumentsScreen() {
       setCheck(null);
       await load();
       Alert.alert(
-        "Thank you",
+        t("doc.thankYou"),
         "These details are confirmed by you now, so we will act on them rather than on what the scanner guessed."
       );
     } catch (e: any) {
-      Alert.alert("We could not save that", e?.message ?? "Please try again.");
+      Alert.alert(t("doc.saveFail"), e?.message ?? t("common.tryAgain2"));
     } finally {
       setSaving(false);
     }
@@ -313,15 +318,15 @@ export default function DocumentsScreen() {
     const name = fmtLabel(doc.doc_type);
     const extra = issuerLine(doc);
     Alert.alert(
-      `Delete your ${name.toLowerCase()}?`,
+      t("doc.deleteQ", { name: name.toLowerCase() }),
       [
         extra ? `${name} — ${extra}` : name,
         "This removes it from your glovebox and cannot be undone. Your dealer keeps their own record of the visit it came from.",
       ].join("\n\n"),
       [
-        { text: "Keep it", style: "cancel" },
+        { text: t("appt.keepIt"), style: "cancel" },
         {
-          text: "Delete",
+          text: t("doc.delete"),
           style: "destructive",
           onPress: async () => {
             setBusyId(doc.id);
@@ -329,7 +334,7 @@ export default function DocumentsScreen() {
               await documents.delete(doc.id);
               setDocs((prev) => prev.filter((d) => d.id !== doc.id));
             } catch (e: any) {
-              Alert.alert("We could not delete it", e?.message ?? "Please try again.");
+              Alert.alert(t("doc.deleteFail"), e?.message ?? t("common.tryAgain2"));
             } finally {
               setBusyId(null);
             }
@@ -374,15 +379,15 @@ export default function DocumentsScreen() {
         headers: token ? { Authorization: `Bearer ${token}` } : undefined,
         body,
       });
-      if (!response.ok) throw new Error(`The server would not take it (${response.status}).`);
+      if (!response.ok) throw new Error(t("doc.serverRefused", { code: response.status }));
 
       await load();
       Alert.alert(
-        "Added to your glovebox",
+        t("doc.added"),
         "We have read what we can off it. Have a look at the details and correct anything the scanner got wrong."
       );
     } catch (e: any) {
-      Alert.alert("We could not add it", e?.message ?? "Please try again.");
+      Alert.alert(t("doc.addFail"), e?.message ?? t("common.tryAgain2"));
     } finally {
       setUploading(false);
     }
@@ -438,10 +443,10 @@ export default function DocumentsScreen() {
           />
           <Text style={styles.markerText}>
             {doc.verified
-              ? "You have confirmed these details."
+              ? t("doc.confirmed")
               : beingChecked
-              ? "A person is checking what the scanner read off this one."
-              : "Nobody has confirmed these details yet."}
+              ? t("doc.beingChecked")
+              : t("doc.notConfirmed")}
           </Text>
         </View>
 
@@ -452,7 +457,7 @@ export default function DocumentsScreen() {
             disabled={busy}
             activeOpacity={0.8}
             accessibilityRole="button"
-            accessibilityLabel={`Open your ${name.toLowerCase()}`}
+            accessibilityLabel={t("doc.a11yOpen", { name: name.toLowerCase() })}
           >
             <Ionicons name="open-outline" size={14} color={colors.teal} />
             <Text style={styles.actionText}>Open</Text>
@@ -465,7 +470,7 @@ export default function DocumentsScreen() {
               disabled={busy}
               activeOpacity={0.8}
               accessibilityRole="button"
-              accessibilityLabel={`Renew your ${name.toLowerCase()}`}
+              accessibilityLabel={t("doc.a11yRenew", { name: name.toLowerCase() })}
             >
               <Ionicons name="refresh" size={14} color={colors.teal} />
               <Text style={styles.actionText}>{t("doc.renew")}</Text>
@@ -478,7 +483,7 @@ export default function DocumentsScreen() {
             disabled={busy}
             activeOpacity={0.8}
             accessibilityRole="button"
-            accessibilityLabel={`Check the details on your ${name.toLowerCase()}`}
+            accessibilityLabel={t("doc.a11yCheck", { name: name.toLowerCase() })}
           >
             <Ionicons name="create-outline" size={14} color={colors.teal} />
             <Text style={styles.actionText}>{t("doc.checkDetails")}</Text>
@@ -490,7 +495,7 @@ export default function DocumentsScreen() {
             disabled={busy}
             activeOpacity={0.8}
             accessibilityRole="button"
-            accessibilityLabel={`Delete your ${name.toLowerCase()}`}
+            accessibilityLabel={t("doc.a11yDelete", { name: name.toLowerCase() })}
           >
             <Ionicons name="trash-outline" size={14} color={colors.red} />
             <Text style={[styles.actionText, { color: colors.red }]}>{t("doc.delete")}</Text>
@@ -503,13 +508,13 @@ export default function DocumentsScreen() {
   const header = (
     <Header
       title={t("doc.title")}
-      subtitle={vehicleId ? "This car's papers" : undefined}
+      subtitle={vehicleId ? t("doc.carPapers") : undefined}
       right={
         <TouchableOpacity
           onPress={addPaper}
           disabled={uploading}
           accessibilityRole="button"
-          accessibilityLabel="Add a paper to your glovebox"
+          accessibilityLabel={t("doc.addPaper")}
           hitSlop={8}
         >
           {uploading ? (
@@ -558,7 +563,7 @@ export default function DocumentsScreen() {
               onPress={refresh}
               activeOpacity={0.8}
               accessibilityRole="button"
-              accessibilityLabel="Try opening your glovebox again"
+              accessibilityLabel={t("doc.a11yRetry")}
             >
               <Ionicons name="refresh" size={15} color={colors.teal} />
               <Text style={styles.retryText}>{t("cases.tryAgain")}</Text>
@@ -612,7 +617,7 @@ export default function DocumentsScreen() {
           >
             <Pressable style={styles.sheet} onPress={() => {}}>
               <Text style={styles.sheetTitle}>
-                {check ? `Check your ${fmtLabel(check.doc.doc_type).toLowerCase()}` : ""}
+                {check ? t("doc.checkYour", { name: fmtLabel(check.doc.doc_type).toLowerCase() }) : ""}
               </Text>
               <Text style={styles.bodyText}>
                 We read these off the page. Correct anything that is wrong — what you
@@ -627,7 +632,7 @@ export default function DocumentsScreen() {
                 placeholder={t("doc.numberPh")}
                 placeholderTextColor={colors.textFaint}
                 autoCapitalize="characters"
-                accessibilityLabel="The number printed on the paper"
+                accessibilityLabel={t("doc.a11yNumber")}
               />
 
               <Text style={styles.fieldLabel}>{t("doc.issuer")}</Text>
@@ -637,7 +642,7 @@ export default function DocumentsScreen() {
                 style={styles.input}
                 placeholder={t("doc.issuerPh")}
                 placeholderTextColor={colors.textFaint}
-                accessibilityLabel="Who issued the paper"
+                accessibilityLabel={t("doc.a11yIssuer")}
               />
 
               <Text style={styles.fieldLabel}>{t("doc.expiry")}</Text>
@@ -651,7 +656,7 @@ export default function DocumentsScreen() {
                   placeholder="28"
                   placeholderTextColor={colors.textFaint}
                   keyboardType="number-pad"
-                  accessibilityLabel="Day of the month it runs out"
+                  accessibilityLabel={t("doc.a11yDay")}
                 />
                 <TextInput
                   value={check?.month ?? ""}
@@ -662,7 +667,7 @@ export default function DocumentsScreen() {
                   placeholder="7"
                   placeholderTextColor={colors.textFaint}
                   keyboardType="number-pad"
-                  accessibilityLabel="Month it runs out, as a number"
+                  accessibilityLabel={t("doc.a11yMonth")}
                 />
                 <TextInput
                   value={check?.year ?? ""}
@@ -673,14 +678,14 @@ export default function DocumentsScreen() {
                   placeholder="2027"
                   placeholderTextColor={colors.textFaint}
                   keyboardType="number-pad"
-                  accessibilityLabel="Year it runs out"
+                  accessibilityLabel={t("doc.a11yYear")}
                 />
               </View>
               <Text style={styles.hint}>
                 Day, month as a number, then the year.
                 {check?.day && check?.month && check?.year
                   ? ` That reads as ${check.day} ${
-                      MONTHS[Number(check.month) - 1] ?? "—"
+                      MONTH_KEYS[Number(check.month) - 1] ? t(MONTH_KEYS[Number(check.month) - 1]) : "—"
                     } ${check.year}.`
                   : " Leave these blank if the paper has no expiry."}
               </Text>
@@ -691,7 +696,7 @@ export default function DocumentsScreen() {
                   onPress={() => setCheck(null)}
                   activeOpacity={0.8}
                   accessibilityRole="button"
-                  accessibilityLabel="Leave it as it is"
+                  accessibilityLabel={t("doc.leaveAsIs")}
                 >
                   <Text style={styles.sheetCancelText}>{t("doc.leaveIt")}</Text>
                 </TouchableOpacity>
@@ -701,7 +706,7 @@ export default function DocumentsScreen() {
                   disabled={saving}
                   activeOpacity={0.8}
                   accessibilityRole="button"
-                  accessibilityLabel="Confirm these details"
+                  accessibilityLabel={t("doc.confirmDetails")}
                 >
                   {saving ? (
                     <ActivityIndicator size="small" color={colors.midnight} />

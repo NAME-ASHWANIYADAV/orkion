@@ -36,7 +36,7 @@ export default function TradeInScreen() {
       setInterested(false);
       setSnoozedTo(null);
     } catch (e: any) {
-      Alert.alert("Could not load trade-in", e?.message ?? "Please try again.");
+      Alert.alert(t("ti.loadFail"), e?.message ?? t("common.tryAgain2"));
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -55,7 +55,7 @@ export default function TradeInScreen() {
       await offersApi.tradeInInterest();
       setInterested(true);
     } catch (e: any) {
-      Alert.alert("Could not pass this on", e?.message ?? "Please try again.");
+      Alert.alert(t("ti.passFail"), e?.message ?? t("common.tryAgain2"));
     } finally {
       setBusy(false);
     }
@@ -67,7 +67,7 @@ export default function TradeInScreen() {
       const res = await offersApi.tradeInNotNow();
       setSnoozedTo(res.snoozed_until ?? null);
     } catch (e: any) {
-      Alert.alert("Could not record that", e?.message ?? "Please try again.");
+      Alert.alert(t("ti.recordFail"), e?.message ?? t("common.tryAgain2"));
     } finally {
       setBusy(false);
     }
@@ -103,8 +103,8 @@ export default function TradeInScreen() {
           </Text>
           <Text style={styles.sourceNote}>
             {data.source === "estimate"
-              ? "Estimated from the sale price, the car's age and your own distance"
-              : "From the latest valuation on file"}
+              ? t("ti.fromSale")
+              : t("ti.fromValuation")}
             {" · "}
             {fmtKm(data.odometer_km)}
             {" · "}
@@ -144,7 +144,7 @@ export default function TradeInScreen() {
             <Text style={[styles.lineValue, { color: colors.textMuted }]}>
               {data.loan_payoff > 0
                 ? `− ${fmtRupees(data.loan_payoff)}`
-                : "Nothing outstanding"}
+                : t("ti.nothingOut")}
             </Text>
           </View>
 
@@ -170,7 +170,7 @@ export default function TradeInScreen() {
 
           <Text style={styles.equityNote}>
             {hasEquity
-              ? "This is what you could put towards your next car once the loan is settled."
+              ? t("ti.equityNote")
               : "The loan is currently larger than the car's value, so there is nothing to carry over yet."}
           </Text>
         </Card>
@@ -183,7 +183,7 @@ export default function TradeInScreen() {
               <Text style={styles.holdTitle}>{t("ti.notRaised")}</Text>
             </View>
             <Text style={styles.holdBody}>
-              {data.hold_reason ?? "A rule is holding this back."}
+              {data.hold_reason ?? t("ti.ruleHold")}
             </Text>
             {data.plain?.length ? (
               <View style={styles.plainBox}>

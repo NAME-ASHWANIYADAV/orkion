@@ -192,14 +192,14 @@ export default function MenuScreen() {
           <TouchableOpacity
             style={styles.advisorBtn}
             onPress={() => Linking.openURL("tel:+911140000000")}
-            accessibilityLabel="Call the store"
+            accessibilityLabel={t("menu.a11yCall")}
           >
             <Ionicons name="call" size={16} color={colors.inkText} />
           </TouchableOpacity>
           <TouchableOpacity
             style={[styles.advisorBtn, { backgroundColor: colors.teal }]}
             onPress={() => navigation.navigate("Chat")}
-            accessibilityLabel="Message in the app"
+            accessibilityLabel={t("menu.a11yMessage")}
           >
             <Ionicons name="chatbubble-ellipses" size={16} color="#fff" />
           </TouchableOpacity>

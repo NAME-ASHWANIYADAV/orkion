@@ -1,5 +1,5 @@
 /**
- * "Why am I seeing this?" — the one chip that explains anything.
+ * t("why.whySeeing") — the one chip that explains anything.
  *
  * The audit found no way for an owner to ask why a card, an offer, a tip or a
  * reminder was on their screen. This chip sits next to any of them.
@@ -27,6 +27,7 @@ import {
 import { Ionicons } from "@expo/vector-icons";
 import { privacy } from "@/api";
 import type { WhyThis } from "@/api";
+import { t } from "@/i18n";
 import { fmtLabel } from "@/lib/format";
 import { colors, radius, spacing, typography } from "@/theme";
 
@@ -41,7 +42,7 @@ interface WhyChipProps {
   compact?: boolean;
 }
 
-const LABEL = "Why am I seeing this?";
+const LABEL = t("why.whySeeing");
 
 /** Facts arrive as a loose object. Render whatever is in it, readably. */
 function factValue(value: unknown): string {
@@ -92,7 +93,7 @@ export default function WhyChip({
         activeOpacity={0.7}
         accessibilityRole="button"
         accessibilityLabel={LABEL}
-        accessibilityHint="Opens the reason this is on your screen"
+        accessibilityHint={t("why.a11yOpen")}
         style={[styles.chip, compact && styles.chipCompact]}
         hitSlop={8}
       >
@@ -110,7 +111,7 @@ export default function WhyChip({
           style={styles.backdrop}
           onPress={() => setOpen(false)}
           accessibilityRole="button"
-          accessibilityLabel="Close the explanation"
+          accessibilityLabel={t("why.a11yClose")}
         >
           <Pressable style={styles.sheet} onPress={() => {}}>
             <View style={styles.sheetHead}>
@@ -118,7 +119,7 @@ export default function WhyChip({
               <TouchableOpacity
                 onPress={() => setOpen(false)}
                 accessibilityRole="button"
-                accessibilityLabel="Close"
+                accessibilityLabel={t("common.close")}
                 hitSlop={10}
               >
                 <Ionicons name="close" size={20} color={colors.textMuted} />
@@ -181,7 +182,7 @@ export default function WhyChip({
                         key={id}
                         style={styles.rulePill}
                         accessibilityRole="text"
-                        accessibilityLabel={`Rule ${id}`}
+                        accessibilityLabel={t("why.rule", { id })}
                       >
                         <Text style={styles.ruleText}>{id}</Text>
                       </View>
@@ -192,7 +193,7 @@ export default function WhyChip({
 
               <Text style={styles.footer}>
                 {detail?.footer ??
-                  "Every one of these came from a rule you can switch off in Preferences."}
+                  t("why.fromRules")}
               </Text>
             </ScrollView>
           </Pressable>

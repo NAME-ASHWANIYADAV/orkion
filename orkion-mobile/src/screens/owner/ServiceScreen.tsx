@@ -20,7 +20,7 @@ import Button from "@/components/Button";
 import Spinner from "@/components/Spinner";
 import ServerBanner from "@/components/ServerBanner";
 import SlotPicker from "@/components/SlotPicker";
-import { useI18n } from "@/i18n";
+import { t as tr, useI18n } from "@/i18n";
 import { fmtDate, fmtDayMonth, fmtLabel, fmtTime } from "@/lib/format";
 import { colors, radius, spacing, typography } from "@/theme";
 
@@ -34,30 +34,31 @@ import { colors, radius, spacing, typography } from "@/theme";
  * a booking ends on the appointment screen rather than in a toast.
  */
 
-const SERVICE_TYPES: Array<{ key: string; label: string; icon: string; hint: string }> = [
+/** Built per render, so the words follow the chosen language. */
+const serviceTypes = (): Array<{ key: string; label: string; icon: string; hint: string }> => [
   {
     key: "routine",
-    label: "Routine service",
+    label: tr("srv.routineName"),
     icon: "construct-outline",
-    hint: "The scheduled visit for your car",
+    hint: tr("srv.routineNote"),
   },
   {
     key: "repair",
-    label: "Repair",
+    label: tr("srv.repairName"),
     icon: "build-outline",
-    hint: "Something is not working as it should",
+    hint: tr("srv.repairNote"),
   },
   {
     key: "inspection",
-    label: "Inspection",
+    label: tr("srv.inspectName"),
     icon: "search-outline",
-    hint: "A look over the car with no work booked",
+    hint: tr("srv.inspectNote"),
   },
   {
     key: "recall",
-    label: "Safety recall",
+    label: tr("srv.recallName"),
     icon: "shield-checkmark-outline",
-    hint: "Work the manufacturer pays for",
+    hint: tr("srv.recallNote"),
   },
 ];
 
@@ -104,7 +105,7 @@ export default function ServiceScreen() {
         setVehicleList(vs);
         setVehicleId(vs.length > 0 ? vs[0].id : null);
       } catch (e: any) {
-        setNotice(e?.message ?? "We could not load your cars.");
+        setNotice(e?.message ?? tr("srv.carsFail"));
       } finally {
         setLoading(false);
       }
@@ -129,7 +130,7 @@ export default function ServiceScreen() {
       );
       setNotice(null);
     } catch (e: any) {
-      setNotice(e?.message ?? "We could not load free times.");
+      setNotice(e?.message ?? tr("srv.timesFail"));
     } finally {
       setSlotsLoading(false);
     }
@@ -159,7 +160,7 @@ export default function ServiceScreen() {
   const openMaps = (url?: string | null) => {
     if (!url) return;
     Linking.openURL(url).catch(() =>
-      Alert.alert("Could not open Maps", "No maps app answered on this phone.")
+      Alert.alert(t("common.mapsFail"), t("common.noMaps"))
     );
   };
 
@@ -224,7 +225,7 @@ export default function ServiceScreen() {
       if (e instanceof ApiError && e.status === 409) {
         await handleClash(e.message ?? "", selectedSlot.date);
       } else {
-        Alert.alert("We could not book that", e?.message ?? "Please try again in a moment.");
+        Alert.alert(tr("srv.bookFail"), e?.message ?? t("common.tryAgainSoon"));
       }
     } finally {
       setSubmitting(false);
@@ -235,7 +236,7 @@ export default function ServiceScreen() {
 
   if (loading) return <Spinner />;
 
-  const typeMeta = SERVICE_TYPES.find((s) => s.key === serviceType);
+  const typeMeta = serviceTypes().find((s) => s.key === serviceType);
 
   return (
     <View style={styles.flex}>
@@ -272,8 +273,8 @@ export default function ServiceScreen() {
             {store.city ? <Text style={styles.muted}>{store.city}</Text> : null}
             <Text style={styles.muted}>
               {store.drive_minutes != null
-                ? `About ${store.drive_minutes} minutes from your address`
-                : "We do not know how far this is from your address yet"}
+                ? tr("srv.driveMins", { n: store.drive_minutes })
+                : tr("srv.distUnknown")}
             </Text>
             <Button
               label={t("service.openMaps")}
@@ -301,7 +302,7 @@ export default function ServiceScreen() {
                   activeOpacity={0.8}
                   accessibilityRole="button"
                   accessibilityState={{ selected: active }}
-                  accessibilityLabel={`Book for ${vehicleLabel(v)}`}
+                  accessibilityLabel={tr("srv.bookFor", { car: vehicleLabel(v) })}
                 >
                   <Card style={[styles.option, active && styles.optionActive]}>
                     <Text style={styles.optionTitle}>{vehicleLabel(v)}</Text>
@@ -316,7 +317,7 @@ export default function ServiceScreen() {
         {/* What kind of visit. */}
         <View style={styles.block}>
           <Text style={styles.sectionTitle}>{t("service.whatNeed")}</Text>
-          {SERVICE_TYPES.map((s) => {
+          {serviceTypes().map((s) => {
             const active = s.key === serviceType;
             return (
               <TouchableOpacity
@@ -374,7 +375,7 @@ export default function ServiceScreen() {
             placeholderTextColor={colors.textFaint}
             multiline
             style={styles.input}
-            accessibilityLabel="Notes for the workshop"
+            accessibilityLabel={tr("srv.notesHeading")}
           />
         </View>
 
@@ -383,11 +384,11 @@ export default function ServiceScreen() {
           <Card variant="highlight" style={styles.block}>
             <Text style={styles.sectionTitle}>{t("service.beforeConfirm")}</Text>
             {[
-              ["Car", vehicleLabel(selectedVehicle)],
-              ["Service", typeMeta?.label ?? fmtLabel(serviceType)],
-              ["Date", fmtDate(selectedSlot.date)],
-              ["Time", fmtTime(selectedSlot.time)],
-              ["Where", store?.name ?? "Your service centre"],
+              [tr("srv.car"), vehicleLabel(selectedVehicle)],
+              [tr("srv.service"), typeMeta?.label ?? fmtLabel(serviceType)],
+              [tr("srv.date"), fmtDate(selectedSlot.date)],
+              [tr("srv.time"), fmtTime(selectedSlot.time)],
+              [tr("srv.where"), store?.name ?? tr("service.centre")],
             ].map(([k, v]) => (
               <View key={k} style={styles.summaryRow}>
                 <Text style={styles.label}>{k}</Text>
@@ -468,13 +469,13 @@ export default function ServiceScreen() {
               onPress={() => navigation.navigate("Appointment", { appointmentId: a.id })}
               activeOpacity={0.8}
               accessibilityRole="button"
-              accessibilityLabel={`Open the booking on ${fmtDate(a.appointment_date)}`}
+              accessibilityLabel={tr("srv.a11yOpenBooking", { date: fmtDate(a.appointment_date) })}
             >
               <Card style={styles.option}>
                 <View style={styles.row}>
                   <View style={styles.flex1}>
                     <Text style={styles.optionTitle}>
-                      {fmtLabel(a.service_type ?? "Service")} on {fmtDayMonth(a.appointment_date)}
+                      {t("srv.onDate", { service: fmtLabel(a.service_type ?? "routine_service"), date: fmtDayMonth(a.appointment_date) })}
                     </Text>
                     <Text style={styles.muted}>
                       {fmtDate(a.appointment_date)}

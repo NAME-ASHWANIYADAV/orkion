@@ -20,15 +20,15 @@ import { colors, radius, spacing, typography } from "@/theme";
 import { fmtDate, fmtKm, fmtRupees } from "@/lib/format";
 
 const STAGE_META: Record<string, { label: string; color: string; icon: string }> = {
-  in_warranty: { label: "In warranty", color: colors.green, icon: "shield-checkmark" },
-  ending: { label: "Ending soon", color: colors.amber, icon: "alert-circle" },
-  expired: { label: "Out of warranty", color: colors.red, icon: "shield-outline" },
-  unknown: { label: "Not on file", color: colors.textMuted, icon: "help-circle-outline" },
+  in_warranty: { label: "warr.inWarranty", color: colors.green, icon: "shield-checkmark" },
+  ending: { label: "warr.endingSoon", color: colors.amber, icon: "alert-circle" },
+  expired: { label: "warr.outOf", color: colors.red, icon: "shield-outline" },
+  unknown: { label: "warr.notOnFile", color: colors.textMuted, icon: "help-circle-outline" },
 };
 
 const LIMIT_WORD: Record<string, string> = {
-  time: "the date",
-  distance: "the distance",
+  time: "warr.byTheDate",
+  distance: "warr.byTheDistance",
 };
 
 export default function WarrantyScreen() {
@@ -41,7 +41,7 @@ export default function WarrantyScreen() {
     try {
       setData(await journey.warranty());
     } catch (e: any) {
-      Alert.alert("Could not load warranty", e?.message ?? "Please try again.");
+      Alert.alert(t("warr.loadFail"), e?.message ?? t("common.tryAgain2"));
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -63,7 +63,11 @@ export default function WarrantyScreen() {
       ? Math.min(data.odometer_km / data.distance_limit_km, 1)
       : 0;
   const nearExpiry = data.stage === "ending" || data.stage === "expired";
-  const limitWord = data.limited_by ? LIMIT_WORD[data.limited_by] ?? data.limited_by : null;
+  const limitWord = data.limited_by
+    ? LIMIT_WORD[data.limited_by]
+      ? t(LIMIT_WORD[data.limited_by])
+      : data.limited_by
+    : null;
 
   return (
     <View style={styles.flex}>
@@ -87,7 +91,7 @@ export default function WarrantyScreen() {
             <Ionicons name={meta.icon as any} size={26} color={meta.color} />
             <View style={{ flex: 1 }}>
               <Text style={[styles.statusLabel, { color: meta.color }]}>
-                {meta.label}
+                {t(meta.label)}
               </Text>
               {data.effective_days_remaining !== null &&
               data.effective_days_remaining > 0 ? (
@@ -120,8 +124,8 @@ export default function WarrantyScreen() {
                 {data.days_remaining !== null
                   ? data.days_remaining > 0
                     ? `${data.days_remaining.toLocaleString("en-IN")} days remaining`
-                    : "Passed"
-                  : "No date on file"}
+                    : t("warr.passed")
+                  : t("warr.noDate")}
               </Text>
               {data.limited_by === "time" ? (
                 <Text style={styles.firstTag}>{t("warr.reachedFirst")}</Text>
@@ -140,8 +144,8 @@ export default function WarrantyScreen() {
                 {data.km_remaining !== null
                   ? data.km_remaining > 0
                     ? `${fmtKm(data.km_remaining)} remaining`
-                    : "Passed"
-                  : "No limit on file"}
+                    : t("warr.passed")
+                  : t("warr.noLimit")}
               </Text>
               {data.limited_by === "distance" ? (
                 <Text style={styles.firstTag}>{t("warr.reachedFirst")}</Text>
@@ -212,12 +216,12 @@ export default function WarrantyScreen() {
         {data.plans?.length ? (
           <Card variant={nearExpiry ? "highlight" : "default"}>
             <Text style={styles.sectionTitle}>
-              {data.stage === "expired" ? "Service packages" : "Keep your cover going"}
+              {data.stage === "expired" ? t("warr.packages") : t("warr.keepGoing")}
             </Text>
             {nearExpiry ? (
               <Text style={styles.plansIntro}>
                 {data.stage === "expired"
-                  ? "Factory cover has ended. These packages pick up where it left off."
+                  ? t("warr.factoryEnded")
                   : "Cover is close enough to its end that extending it is worth a look. Prices start at the figures below and depend on the car's condition."}
               </Text>
             ) : null}
@@ -235,8 +239,8 @@ export default function WarrantyScreen() {
               variant="secondary"
               onPress={() =>
                 Alert.alert(
-                  "Advisor requested",
-                  "An advisor who already knows your car will reach out on your usual channel."
+                  t("warr.advisorAsked"),
+                  t("warr.advisorNote")
                 )
               }
               style={{ marginTop: spacing.sm }}

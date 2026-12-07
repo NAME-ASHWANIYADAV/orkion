@@ -17,7 +17,7 @@ import Card from "@/components/Card";
 import Header from "@/components/Header";
 import Button from "@/components/Button";
 import Spinner from "@/components/Spinner";
-import { useI18n } from "@/i18n";
+import { t as tr, useI18n } from "@/i18n";
 import { fmtDate, fmtKm, fmtLabel, fmtPercent, fmtRelative, fmtTime } from "@/lib/format";
 import { colors, radius, spacing, typography } from "@/theme";
 
@@ -32,19 +32,19 @@ import { colors, radius, spacing, typography } from "@/theme";
 
 type SimulateResult = Awaited<ReturnType<typeof trips.simulate>>;
 
-const PROFILES: Array<{ key: DriveProfile; title: string; detail: string }> = [
-  { key: "highway", title: "Highway", detail: "Long runs, little traffic" },
-  { key: "city_stop_go", title: "City stop-and-go", detail: "Short hops, heavy crawling" },
-  { key: "rough_road", title: "Rough roads", detail: "Broken and unpaved surfaces" },
-  { key: "mixed", title: "Mixed", detail: "A bit of each" },
+const profiles = (): Array<{ key: DriveProfile; title: string; detail: string }> => [
+  { key: "highway", title: tr("trips.highway"), detail: tr("trips.highwayNote") },
+  { key: "city_stop_go", title: tr("trips.cityName"), detail: tr("trips.cityNote") },
+  { key: "rough_road", title: tr("trips.roughName"), detail: tr("trips.roughNote") },
+  { key: "mixed", title: tr("trips.mixed"), detail: tr("trips.mixedNote") },
 ];
 
-const TWIN_ROWS: Array<{ key: string; label: string; kind: "km" | "pct" | "date" | "text" }> = [
-  { key: "avg_daily_km", label: "Average a day", kind: "km" },
-  { key: "highway_ratio", label: "Highway share", kind: "pct" },
-  { key: "rough_road_exposure", label: "Rough-road exposure", kind: "pct" },
-  { key: "traffic_intensity", label: "Traffic", kind: "text" },
-  { key: "next_service_due_date", label: "Next service due", kind: "date" },
+const twinRows = (): Array<{ key: string; label: string; kind: "km" | "pct" | "date" | "text" }> => [
+  { key: "avg_daily_km", label: tr("trips.avgDay"), kind: "km" },
+  { key: "highway_ratio", label: tr("trips.hwShare"), kind: "pct" },
+  { key: "rough_road_exposure", label: tr("trips.roughExposure"), kind: "pct" },
+  { key: "traffic_intensity", label: tr("trips.traffic"), kind: "text" },
+  { key: "next_service_due_date", label: tr("trips.nextDue"), kind: "date" },
 ];
 
 const minutesLabel = (minutes?: number | null): string => {
@@ -111,9 +111,9 @@ function traceOf(polyline: string | null): Array<{ x: number; y: number }> {
 
 function MixBars({ mix }: { mix: { highway_pct: number; city_pct: number; rough_pct: number } }) {
   const rows = [
-    { label: "Highway", value: mix.highway_pct, color: colors.teal },
-    { label: "City", value: mix.city_pct, color: colors.blue },
-    { label: "Rough", value: mix.rough_pct, color: colors.amber },
+    { label: tr("trips.highway"), value: mix.highway_pct, color: colors.teal },
+    { label: tr("trips.city"), value: mix.city_pct, color: colors.blue },
+    { label: tr("trips.rough"), value: mix.rough_pct, color: colors.amber },
   ];
   return (
     <View style={{ marginTop: spacing.sm }}>
@@ -162,7 +162,7 @@ export default function TripsScreen() {
         setSimulated(null);
       }
     } catch (e: any) {
-      Alert.alert("Could not load your drives", e?.message ?? "Please try again.");
+      Alert.alert(t("trips.loadFail"), e?.message ?? t("common.tryAgain2"));
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -180,7 +180,7 @@ export default function TripsScreen() {
       setNote(res.message);
       await load();
     } catch (e: any) {
-      Alert.alert("Could not turn it on", e?.message ?? "Please try again.");
+      Alert.alert(t("trips.onFail"), e?.message ?? t("common.tryAgain2"));
     } finally {
       setBusy(false);
     }
@@ -188,12 +188,12 @@ export default function TripsScreen() {
 
   const turnOff = () => {
     Alert.alert(
-      "Turn driving insights off?",
+      t("trips.offQ"),
       "The drives we hold are deleted and the weekly figures stop. Service timing falls back to the standard interval.",
       [
         { text: t("common.cancel"), style: "cancel" },
         {
-          text: "Turn off",
+          text: t("trips.offBtn"),
           style: "destructive",
           onPress: async () => {
             setBusy(true);
@@ -207,7 +207,7 @@ export default function TripsScreen() {
               );
               await load();
             } catch (e: any) {
-              Alert.alert("Could not turn it off", e?.message ?? "Please try again.");
+              Alert.alert(t("trips.offFail"), e?.message ?? t("common.tryAgain2"));
             } finally {
               setBusy(false);
             }
@@ -224,7 +224,7 @@ export default function TripsScreen() {
       setSimulated(res);
       await load();
     } catch (e: any) {
-      Alert.alert("Could not simulate a week", e?.message ?? "Please try again.");
+      Alert.alert(t("trips.simFail"), e?.message ?? t("common.tryAgain2"));
     } finally {
       setSimulating(false);
     }
@@ -364,12 +364,12 @@ export default function TripsScreen() {
               key={trip.id}
               onPress={() => setOpen(trip)}
               accessibilityRole="button"
-              accessibilityLabel={`Drive of ${fmtKm(trip.distance_km)} ${fmtRelative(trip.started_at)}`}
+              accessibilityLabel={t("trips.a11yDrive", { dist: fmtKm(trip.distance_km), when: fmtRelative(trip.started_at) })}
             >
               <Card>
                 <View style={styles.tripHead}>
                   <Text style={styles.tripRoute} numberOfLines={1}>
-                    {trip.start_label ?? "Start"} → {trip.end_label ?? "End"}
+                    {trip.start_label ?? t("trips.start")} → {trip.end_label ?? t("trips.end")}
                   </Text>
                   <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
                 </View>
@@ -408,7 +408,7 @@ export default function TripsScreen() {
             you can watch the service date move with them.
           </Text>
           <View style={styles.chipRow}>
-            {PROFILES.map((item) => {
+            {profiles().map((item) => {
               const active = profile === item.key;
               return (
                 <TouchableOpacity
@@ -427,7 +427,7 @@ export default function TripsScreen() {
             })}
           </View>
           <Text style={styles.detail}>
-            {PROFILES.find((item) => item.key === profile)?.detail}
+            {profiles().find((item) => item.key === profile)?.detail}
           </Text>
           <Button
             label={t("trips.writeDemo")}
@@ -448,7 +448,7 @@ export default function TripsScreen() {
                 <Text style={[styles.compareCell, styles.compareHeadText]}>{t("trips.before")}</Text>
                 <Text style={[styles.compareCell, styles.compareHeadText]}>{t("trips.after")}</Text>
               </View>
-              {TWIN_ROWS.map((row) => (
+              {twinRows().map((row) => (
                 <View key={row.key} style={styles.compareRow}>
                   <Text style={[styles.compareCell, styles.compareLabel]}>{row.label}</Text>
                   <Text style={styles.compareCell}>
@@ -492,7 +492,7 @@ export default function TripsScreen() {
             {open ? (
               <ScrollView contentContainerStyle={styles.sheetBody}>
                 <Text style={styles.sheetTitle}>
-                  {open.start_label ?? "Start"} → {open.end_label ?? "End"}
+                  {open.start_label ?? t("trips.start")} → {open.end_label ?? t("trips.end")}
                 </Text>
                 <Text style={styles.when}>
                   {fmtDate(open.started_at)} · {timeOf(open.started_at)} to{" "}
@@ -505,7 +505,7 @@ export default function TripsScreen() {
                       width="100%"
                       height={160}
                       viewBox={`0 0 ${VIEW_W} ${VIEW_H}`}
-                      accessibilityLabel="The shape of this drive, drawn from its recorded trace"
+                      accessibilityLabel={t("trips.shape")}
                     >
                       <Polyline
                         points={traceOf(open.polyline)

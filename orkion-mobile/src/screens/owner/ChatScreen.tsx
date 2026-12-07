@@ -37,7 +37,7 @@ import CitationRow, { citationsFromFacts } from "@/components/CitationRow";
 import type { Citation } from "@/components/CitationRow";
 import Header from "@/components/Header";
 import ServerBanner from "@/components/ServerBanner";
-import { useI18n } from "@/i18n";
+import { t as tr, useI18n } from "@/i18n";
 import { fmtTime } from "@/lib/format";
 import { colors, radius, spacing, typography } from "@/theme";
 
@@ -136,11 +136,8 @@ interface WhySheet {
 
 /* ----------------------------------------------------------------- helpers */
 
-const QUESTION_CHIPS = [
-  "When is my next service?",
-  "What's left on my warranty?",
-  "Any offers for me?",
-];
+/** Read fresh each render, so the chips follow the chosen language. */
+const questionChips = () => [tr("chat.q1"), tr("chat.q2"), tr("chat.q3")];
 
 interface Chip {
   label: string;
@@ -179,14 +176,14 @@ function timeOf(iso: string | null): string {
 function handoffWho(handoff: Handoff, heldBy: HeldBy | null): string {
   if (heldBy?.name) return heldBy.name;
   return handoff.assigned_role === "service_manager"
-    ? "A service manager"
-    : "A service advisor";
+    ? tr("chat.manager")
+    : tr("chat.advisorRole");
 }
 
 function handoffHow(handoff: Handoff): string {
   const where =
-    handoff.task_type === "call" ? "They will call you" : "They will reply right here";
-  return `${where}, and they can already see your car's history and this chat — so you will not have to repeat yourself.`;
+    handoff.task_type === "call" ? tr("chat.willCall") : tr("chat.willReply");
+  return tr("chat.handoffTail", { who: where });
 }
 
 /* ------------------------------------------------------------------ screen */
@@ -257,7 +254,7 @@ export default function ChatScreen() {
         setRows([]);
         setError(null);
       } else if (mode === "first") {
-        setError(e instanceof Error ? e.message : "We could not open your chat just now.");
+        setError(e instanceof Error ? e.message : t("chat.openFail"));
       }
     } finally {
       loadingRef.current = false;
@@ -374,7 +371,7 @@ export default function ChatScreen() {
   const chips = useMemo<Chip[]>(() => {
     if (!quickReplies.length) {
       return [
-        ...QUESTION_CHIPS.map((question) => ({
+        ...questionChips().map((question) => ({
           label: question,
           kind: "ask" as const,
           onPress: () => send(question),
@@ -429,7 +426,7 @@ export default function ChatScreen() {
       setNotice(
         e instanceof Error
           ? e.message
-          : "We could not reach an advisor just now. Please try again."
+          : t("chat.advisorFail")
       );
     } finally {
       setAskingForPerson(false);
@@ -466,7 +463,7 @@ export default function ChatScreen() {
       setWhy({
         messageId: row.id,
         loading: false,
-        error: "We could not read the reason just now.",
+        error: t("chat.reasonFail"),
         summary: null,
         reasons: [],
       });
@@ -501,7 +498,7 @@ export default function ChatScreen() {
       <View style={[styles.messageWrap, mine ? styles.alignEnd : styles.alignStart]}>
         {fromPerson ? (
           <Text style={styles.senderName}>
-            {item.senderName ?? "Your advisor"} · from your dealer
+            {item.senderName ?? t("chat.yourAdvisor")} · {t("chat.fromDealer")}
           </Text>
         ) : null}
 
@@ -565,7 +562,7 @@ export default function ChatScreen() {
             onPress={() => navigation.navigate("CaseDetail", { caseId: handoff.case_id })}
             style={styles.handoffButton}
             accessibilityRole="button"
-            accessibilityLabel="Open the case this chat opened"
+            accessibilityLabel={t("chat.a11yOpenCase")}
           >
             <Text style={styles.handoffButtonText}>{t("chat.openCase")}</Text>
             <Ionicons name="arrow-forward" size={14} color={colors.amber} />
@@ -585,7 +582,7 @@ export default function ChatScreen() {
             >
               <Text style={[styles.bubbleText, styles.bubbleTextMine]}>{row.text}</Text>
               <Text style={[styles.stamp, styles.stampMine]}>
-                {row.status === "failed" ? "Not sent" : "sending…"}
+                {row.status === "failed" ? t("chat.notSent") : t("chat.sending")}
               </Text>
             </View>
           </View>
@@ -594,7 +591,7 @@ export default function ChatScreen() {
               onPress={() => retry(row)}
               style={styles.retryRow}
               accessibilityRole="button"
-              accessibilityLabel="Send this message again"
+              accessibilityLabel={t("chat.a11ySendAgain")}
             >
               <Ionicons name="refresh" size={12} color={colors.red} />
               <Text style={styles.retryRowText}>{t("chat.sendAgain")}</Text>
@@ -645,7 +642,7 @@ export default function ChatScreen() {
             onPress={() => load("first").then(scrollToEnd)}
             style={styles.retryButton}
             accessibilityRole="button"
-            accessibilityLabel="Try opening the chat again"
+            accessibilityLabel={t("chat.a11yRetryOpen")}
           >
             <Text style={styles.retryButtonText}>{t("chat.tryAgain")}</Text>
           </TouchableOpacity>
@@ -739,14 +736,14 @@ export default function ChatScreen() {
           returnKeyType="send"
           onSubmitEditing={onSendPress}
           blurOnSubmit={false}
-          accessibilityLabel="Write a message"
+          accessibilityLabel={t("chat.a11yWrite")}
         />
         <TouchableOpacity
           onPress={onSendPress}
           disabled={!input.trim()}
           style={styles.sendButton}
           accessibilityRole="button"
-          accessibilityLabel="Send"
+          accessibilityLabel={t("chat.a11ySend")}
         >
           <Ionicons name="send" size={20} color={input.trim() ? colors.teal : colors.textFaint} />
         </TouchableOpacity>
@@ -763,7 +760,7 @@ export default function ChatScreen() {
           style={styles.backdrop}
           onPress={() => setWhy(null)}
           accessibilityRole="button"
-          accessibilityLabel="Close"
+          accessibilityLabel={t("common.close")}
         >
           <Pressable style={styles.sheet} onPress={() => {}}>
             <View style={styles.sheetHead}>
@@ -772,7 +769,7 @@ export default function ChatScreen() {
                 onPress={() => setWhy(null)}
                 hitSlop={10}
                 accessibilityRole="button"
-                accessibilityLabel="Close"
+                accessibilityLabel={t("common.close")}
               >
                 <Ionicons name="close" size={20} color={colors.textMuted} />
               </TouchableOpacity>
@@ -818,7 +815,7 @@ export default function ChatScreen() {
                 </Text>
               ) : null}
 
-              <CitationRow citations={whyRow?.citations} heading="The figures behind it" />
+              <CitationRow citations={whyRow?.citations} heading={t("chat.figures")} />
             </ScrollView>
           </Pressable>
         </Pressable>

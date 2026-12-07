@@ -2,7 +2,7 @@
   "expo": {
     "name": "ORKION",
     "slug": "orkion",
-    "version": "1.3.7",
+    "version": "1.3.8",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
@@ -21,7 +21,7 @@
         "backgroundColor": "#0a0e27"
       },
       "package": "com.orkion.app",
-      "versionCode": 13,
+      "versionCode": 14,
       "allowBackup": false,
       "permissions": [
         "android.permission.INTERNET",

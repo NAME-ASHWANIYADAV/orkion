@@ -188,7 +188,7 @@ export default function InsightsScreen() {
             <Text style={styles.sectionTitle}>{t("ins.season")}</Text>
             <Text style={styles.detail}>
               {city
-                ? `No seasonal advice for ${city} right now.`
+                ? t("ins.noSeason", { city })
                 : "No seasonal advice right now. Add your city in Settings and we can read the local forecast."}
             </Text>
           </Card>

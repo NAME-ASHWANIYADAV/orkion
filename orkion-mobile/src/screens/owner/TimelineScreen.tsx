@@ -27,44 +27,34 @@ import Header from "@/components/Header";
 import Spinner from "@/components/Spinner";
 import WhyChip from "@/components/WhyChip";
 import { fmtDate, fmtKm, fmtLabel, fmtRange, fmtRelative } from "@/lib/format";
-import { useI18n } from "@/i18n";
+import { t, useI18n } from "@/i18n";
 import { colors, radius, spacing, typography } from "@/theme";
 
 const KIND_META: Record<string, { icon: string; color: string; label: string }> = {
-  service: { icon: "construct-outline", color: colors.blue, label: "Service" },
-  booking: { icon: "calendar", color: colors.teal, label: "Booking" },
-  part_check: { icon: "git-commit-outline", color: colors.amber, label: "Part check" },
-  document: { icon: "document-text-outline", color: colors.purple, label: "Document" },
-  warranty: { icon: "shield-outline", color: colors.orange, label: "Warranty" },
-  declined_work: { icon: "alert-circle-outline", color: colors.red, label: "Declined work" },
-  tradein: { icon: "trending-up", color: colors.green, label: "Trade-in" },
+  service: { icon: "construct-outline", color: colors.blue, label: "tl.service" },
+  booking: { icon: "calendar", color: colors.teal, label: "tl.booking" },
+  part_check: { icon: "git-commit-outline", color: colors.amber, label: "tl.partCheck" },
+  document: { icon: "document-text-outline", color: colors.purple, label: "tl.document" },
+  warranty: { icon: "shield-outline", color: colors.orange, label: "tl.warranty" },
+  declined_work: { icon: "alert-circle-outline", color: colors.red, label: "tl.declined" },
+  tradein: { icon: "trending-up", color: colors.green, label: "tl.tradeIn" },
 };
 
 const STATUS_TONE: Record<string, { color: string; label: string }> = {
-  booked: { color: colors.teal, label: "Booked" },
-  overdue: { color: colors.red, label: "Overdue" },
-  estimated: { color: colors.blue, label: "Estimated" },
-  due: { color: colors.amber, label: "Due" },
-  watch_soon: { color: colors.amber, label: "Watch soon" },
-  expired: { color: colors.red, label: "Expired" },
-  upcoming: { color: colors.textMuted, label: "Upcoming" },
-  open: { color: colors.purple, label: "Open" },
-  completed: { color: colors.green, label: "Completed" },
+  booked: { color: colors.teal, label: "tl.booked" },
+  overdue: { color: colors.red, label: "tl.overdue" },
+  estimated: { color: colors.blue, label: "tl.estimated" },
+  due: { color: colors.amber, label: "tl.due" },
+  watch_soon: { color: colors.amber, label: "tl.watchSoon" },
+  expired: { color: colors.red, label: "tl.expired" },
+  upcoming: { color: colors.textMuted, label: "tl.upcoming" },
+  open: { color: colors.purple, label: "tl.open" },
+  completed: { color: colors.green, label: "tl.completed" },
 };
 
-const MONTH_NAMES = [
-  "January",
-  "February",
-  "March",
-  "April",
-  "May",
-  "June",
-  "July",
-  "August",
-  "September",
-  "October",
-  "November",
-  "December",
+const MONTH_KEYS = [
+  "mon.1", "mon.2", "mon.3", "mon.4", "mon.5", "mon.6",
+  "mon.7", "mon.8", "mon.9", "mon.10", "mon.11", "mon.12",
 ];
 
 function monthKey(iso: string) {
@@ -73,11 +63,12 @@ function monthKey(iso: string) {
 
 function monthLabel(key: string) {
   const [y, m] = key.split("-").map(Number);
-  return `${MONTH_NAMES[(m || 1) - 1]} ${y}`;
+  return `${t(MONTH_KEYS[(m || 1) - 1])} ${y}`;
 }
 
 function statusTone(status: string) {
-  return STATUS_TONE[status] ?? { color: colors.textMuted, label: fmtLabel(status) };
+  const tone = STATUS_TONE[status];
+  return tone ? { color: tone.color, label: t(tone.label) } : { color: colors.textMuted, label: fmtLabel(status) };
 }
 
 /**
@@ -109,7 +100,7 @@ export default function TimelineScreen() {
       setDue(data.service_due ?? null);
       setToday(data.today ?? null);
     } catch (e: any) {
-      Alert.alert("Could not load your timeline", e?.message ?? "Please try again.");
+      Alert.alert(t("tl.loadFail"), e?.message ?? t("common.tryAgain2"));
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -208,11 +199,10 @@ export default function TimelineScreen() {
   if (loading) return <Spinner />;
 
   const renderItem = (item: TimelineItem, isLast: boolean) => {
-    const meta = KIND_META[item.kind] ?? {
-      icon: "ellipse-outline",
-      color: colors.teal,
-      label: fmtLabel(item.kind),
-    };
+    const kind = KIND_META[item.kind];
+    const meta = kind
+      ? { ...kind, label: t(kind.label) }
+      : { icon: "ellipse-outline", color: colors.teal, label: fmtLabel(item.kind) };
     const tone = statusTone(item.status);
     const when = fmtRange(item.date_from, item.date_to);
     const past = today ? item.date_from < today : false;

@@ -36,8 +36,9 @@ import Header from "@/components/Header";
 import RecallBanner from "@/components/RecallBanner";
 import ServerBanner from "@/components/ServerBanner";
 import WhyChip from "@/components/WhyChip";
-import { fmtDate, fmtKm, fmtRange } from "@/lib/format";
+import { fmtDate, fmtKm, fmtRange, partName, fmtLabel } from "@/lib/format";
 import CarMap from "@/components/CarMap";
+import { t, useI18n } from "@/i18n";
 import { colors, radius, spacing, typography } from "@/theme";
 
 const STATUS_COLOR: Record<PartHealth["status"], string> = {
@@ -72,17 +73,13 @@ function ageSpan(months: number): string {
 function limitLine(part: PartHealth): string | null {
   if (part.limit === "distance") {
     return part.expected_life_km != null
-      ? `This one goes on distance, not age — about ${fmtKm(
-          part.expected_life_km
-        )} of use at the way you drive.`
-      : "This one goes on distance, not age.";
+      ? t("vp.distanceSpan", { km: fmtKm(part.expected_life_km) })
+      : t("vp.distanceNote");
   }
   if (part.limit === "time") {
     return part.expected_life_months != null
-      ? `This one goes on age, not distance — about ${ageSpan(
-          part.expected_life_months
-        )} from new, however little it is driven.`
-      : "This one goes on age, not distance.";
+      ? t("vp.ageSpan", { span: ageSpan(part.expected_life_months) })
+      : t("vp.ageNote");
   }
   return null;
 }
@@ -91,7 +88,7 @@ function limitLine(part: PartHealth): string | null {
 function actionOf(part: PartHealth): { action: string; label: string } | null {
   const action = part.action?.trim();
   if (!action || action === "none") return null;
-  return { action, label: part.action_label?.trim() || "Book a check" };
+  return { action, label: part.action_label?.trim() || t("vp.bookCheck") };
 }
 
 type ActionTarget = "service" | "warranty" | "chat";
@@ -135,9 +132,9 @@ function PartCard({
       >
         <View style={styles.partHead}>
           <View style={[styles.listDot, { backgroundColor: tone }]} />
-          <Text style={styles.partName}>{part.label}</Text>
+          <Text style={styles.partName}>{partName(part)}</Text>
           <View style={[styles.statusTag, { backgroundColor: `${tone}22` }]}>
-            <Text style={[styles.statusTagText, { color: tone }]}>{part.status_label}</Text>
+            <Text style={[styles.statusTagText, { color: tone }]}>{fmtLabel(part.status)}</Text>
           </View>
         </View>
 
@@ -209,7 +206,7 @@ function PartCard({
             onPress={() => onPressAction(part)}
             activeOpacity={0.8}
             accessibilityRole="button"
-            accessibilityLabel={`${action.label} for your ${part.label.toLowerCase()}`}
+            accessibilityLabel={`${action.label} for your ${partName(part).toLowerCase()}`}
           >
             <Text style={styles.actionText}>{action.label}</Text>
             <Ionicons
@@ -229,6 +226,7 @@ function PartCard({
 /* ── the screen ─────────────────────────────────────────────────────────── */
 
 export default function VehicleProfileScreen() {
+  const { t } = useI18n();
   const navigation = useNavigation<any>();
   const [vehicle, setVehicle] = useState<JourneyVehicle | null>(null);
   const [parts, setParts] = useState<PartHealth[]>([]);
@@ -265,7 +263,7 @@ export default function VehicleProfileScreen() {
         setFailure(
           e instanceof Error && e.message
             ? e.message
-            : "We could not read your car's health just now."
+            : t("vp.healthFail")
         );
       }
     }
@@ -315,7 +313,7 @@ export default function VehicleProfileScreen() {
       // so the owner can ask a person about that exact thing.
       navigation.navigate("OwnerTabs", {
         screen: "Chat",
-        params: { about: part.label, question: `About my ${part.label.toLowerCase()}` },
+        params: { about: partName(part), question: t("vp.aboutPart", { part: partName(part).toLowerCase() }) },
       });
     },
     [navigation]
@@ -329,26 +327,26 @@ export default function VehicleProfileScreen() {
         const result = await care.bookRecall(vehicleRecallId);
         const minutes = result.book?.estimated_minutes;
         Alert.alert(
-          "Recall fix ready to book",
+          t("home.recallReady"),
           [
             result.title,
             result.book?.remedy ?? "",
-            minutes ? `About ${minutes} minutes in the workshop.` : "",
-            "There is nothing to pay for this work.",
+            minutes ? t("home.recallMins", { n: minutes }) : "",
+            t("home.recallFree"),
           ]
             .filter(Boolean)
             .join("\n\n"),
           [
             { text: "Later", style: "cancel" },
             {
-              text: "Pick a slot",
+              text: t("vp.pickSlot"),
               onPress: () => navigation.navigate("OwnerTabs", { screen: "Service" }),
             },
           ]
         );
         load();
       } catch (e: any) {
-        Alert.alert("Could not start the recall booking", e?.message ?? "Please try again.");
+        Alert.alert(t("vp.recallFail"), e?.message ?? t("common.tryAgain2"));
       } finally {
         setBooking(false);
       }
@@ -363,7 +361,7 @@ export default function VehicleProfileScreen() {
 
   const header = (
     <Header
-      title={vehicle ? `${vehicle.make} ${vehicle.model}` : "My car"}
+      title={vehicle ? `${vehicle.make} ${vehicle.model}` : t("car.myCar")}
       subtitle={vehicle?.reg_number ?? undefined}
     />
   );
@@ -386,7 +384,7 @@ export default function VehicleProfileScreen() {
 
   const counts = STATUS_ORDER.map((status) => {
     const matching = parts.filter((p) => p.status === status);
-    return { status, count: matching.length, label: matching[0]?.status_label ?? "" };
+    return { status, count: matching.length, label: matching[0] ? fmtLabel(matching[0].status) : "" };
   }).filter((row) => row.count > 0);
 
   return (
@@ -421,7 +419,7 @@ export default function VehicleProfileScreen() {
               onPress={refresh}
               activeOpacity={0.8}
               accessibilityRole="button"
-              accessibilityLabel="Try loading your car's health again"
+              accessibilityLabel={t("vp.a11yRetry")}
             >
               <Ionicons name="refresh" size={15} color={colors.teal} />
               <Text style={styles.actionText}>Try again</Text>

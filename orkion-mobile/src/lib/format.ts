@@ -6,7 +6,17 @@
  * through here so the app and the console never disagree on wording.
  */
 
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+import { getLang, t, translateValue } from "@/i18n";
+
+const MONTH_KEYS = [
+  "fmt.jan", "fmt.feb", "fmt.mar", "fmt.apr", "fmt.may", "fmt.jun",
+  "fmt.jul", "fmt.aug", "fmt.sep", "fmt.oct", "fmt.nov", "fmt.dec",
+];
+
+/** Month names come from the dictionary, so a Hindi app shows Hindi dates. */
+function month(i: number): string {
+  return t(MONTH_KEYS[i]);
+}
 
 function parse(value?: string | null): Date | null {
   if (!value) return null;
@@ -18,14 +28,14 @@ function parse(value?: string | null): Date | null {
 export function fmtDate(value?: string | null, fallback = "—"): string {
   const d = parse(value);
   if (!d) return fallback;
-  return `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
+  return `${d.getDate()} ${month(d.getMonth())} ${d.getFullYear()}`;
 }
 
 /** "28 Jul" — for items inside the current year */
 export function fmtDayMonth(value?: string | null, fallback = "—"): string {
   const d = parse(value);
   if (!d) return fallback;
-  return `${d.getDate()} ${MONTHS[d.getMonth()]}`;
+  return `${d.getDate()} ${month(d.getMonth())}`;
 }
 
 /**
@@ -43,10 +53,10 @@ export function fmtRange(from?: string | null, to?: string | null, fallback = "�
   const sameYear = a.getFullYear() === b.getFullYear();
   const sameMonth = sameYear && a.getMonth() === b.getMonth();
   if (sameMonth) {
-    return `${a.getDate()}–${b.getDate()} ${MONTHS[b.getMonth()]} ${b.getFullYear()}`;
+    return `${a.getDate()}–${b.getDate()} ${month(b.getMonth())} ${b.getFullYear()}`;
   }
   if (sameYear) {
-    return `${a.getDate()} ${MONTHS[a.getMonth()]} – ${b.getDate()} ${MONTHS[b.getMonth()]} ${b.getFullYear()}`;
+    return `${a.getDate()} ${month(a.getMonth())} – ${b.getDate()} ${month(b.getMonth())} ${b.getFullYear()}`;
   }
   return `${fmtDate(from)} – ${fmtDate(to)}`;
 }
@@ -57,19 +67,19 @@ export function fmtRelative(value?: string | null, today = new Date()): string {
   if (!d) return "";
   const days = Math.round((d.getTime() - today.getTime()) / 86400000);
   const abs = Math.abs(days);
+  if (abs < 1) return t("fmt.today");
   const unit =
-    abs < 1 ? "today" : abs < 14 ? `${abs} day${abs === 1 ? "" : "s"}`
-    : abs < 60 ? `${Math.round(abs / 7)} weeks`
-    : abs < 730 ? `${Math.round(abs / 30)} months`
-    : `${Math.round(abs / 365)} years`;
-  if (unit === "today") return "today";
-  return days > 0 ? `in ${unit}` : `${unit} ago`;
+    abs < 14 ? t(abs === 1 ? "fmt.day" : "fmt.days", { n: abs })
+    : abs < 60 ? t("fmt.weeks", { n: Math.round(abs / 7) })
+    : abs < 730 ? t("fmt.months", { n: Math.round(abs / 30) })
+    : t("fmt.years", { n: Math.round(abs / 365) });
+  return days > 0 ? t("fmt.in", { unit }) : t("fmt.ago", { unit });
 }
 
 /** "50,120 km" — Indian digit grouping reads oddly on distances, so keep it plain. */
 export function fmtKm(km?: number | null, fallback = "—"): string {
   if (km == null || Number.isNaN(km)) return fallback;
-  return `${Math.round(km).toLocaleString("en-IN")} km`;
+  return `${Math.round(km).toLocaleString("en-IN")} ${t("fmt.km")}`;
 }
 
 /** "₹4,77,000" — lakh grouping, which is what the console shows. */
@@ -94,14 +104,18 @@ export function fmtTime(value?: string | null, fallback = "—"): string {
   const [hRaw, mRaw] = value.split(":");
   const h = Number(hRaw);
   if (Number.isNaN(h)) return fallback;
-  const suffix = h < 12 ? "am" : "pm";
+  const suffix = h < 12 ? t("fmt.am") : t("fmt.pm");
   const hour = h % 12 === 0 ? 12 : h % 12;
-  return `${hour}:${(mRaw ?? "00").padStart(2, "0")} ${suffix}`;
+  const clock = `${hour}:${(mRaw ?? "00").padStart(2, "0")}`;
+  // Hindi puts the part of the day first: "सुबह 9:00", not "9:00 सुबह".
+  return getLang() === "hi" ? `${suffix} ${clock}` : `${clock} ${suffix}`;
 }
 
 /** "in_progress" → "In progress" */
 export function fmtLabel(value?: string | null, fallback = ""): string {
   if (!value) return fallback;
+  const known = translateValue(value);
+  if (known) return known;
   const spaced = value.replace(/_/g, " ");
   return spaced.charAt(0).toUpperCase() + spaced.slice(1);
 }
@@ -109,4 +123,12 @@ export function fmtLabel(value?: string | null, fallback = ""): string {
 export function fmtPercent(fraction?: number | null, fallback = "—"): string {
   if (fraction == null || Number.isNaN(fraction)) return fallback;
   return `${Math.round(fraction * 100)}%`;
+}
+
+/**
+ * A part's name in the owner's language. The server sends an English label
+ * alongside the key; the key is what we can translate, so it wins when known.
+ */
+export function partName(part: { key?: string | null; label: string }): string {
+  return (part.key ? translateValue(part.key) : null) ?? part.label;
 }

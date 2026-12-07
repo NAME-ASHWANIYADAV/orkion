@@ -62,7 +62,7 @@ export default function OffersScreen() {
       setAccepted(null);
       setDeclined(false);
     } catch (e: any) {
-      Alert.alert("Could not load offers", e?.message ?? "Please try again.");
+      Alert.alert(t("offers.loadFail"), e?.message ?? t("common.tryAgain2"));
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -87,7 +87,7 @@ export default function OffersScreen() {
         message: res.message ?? "",
       });
     } catch (e: any) {
-      Alert.alert("Could not add this", e?.message ?? "Please try again.");
+      Alert.alert(t("offers.addFail"), e?.message ?? t("common.tryAgain2"));
     } finally {
       setBusy(false);
     }
@@ -99,7 +99,7 @@ export default function OffersScreen() {
       await offersApi.decline(offer.id);
       setDeclined(true);
     } catch (e: any) {
-      Alert.alert("Could not record that", e?.message ?? "Please try again.");
+      Alert.alert(t("offers.recordFail"), e?.message ?? t("common.tryAgain2"));
     } finally {
       setBusy(false);
     }
@@ -109,12 +109,12 @@ export default function OffersScreen() {
     try {
       const ok = await Linking.canOpenURL(link);
       if (!ok) {
-        Alert.alert("Payment link", link);
+        Alert.alert(t("offers.paymentLink"), link);
         return;
       }
       await Linking.openURL(link);
     } catch {
-      Alert.alert("Payment link", link);
+      Alert.alert(t("offers.paymentLink"), link);
     }
   };
 
@@ -146,8 +146,8 @@ export default function OffersScreen() {
               <Ionicons name="checkmark-circle" size={20} color={colors.teal} />
               <Text style={styles.acceptedTitle}>
                 {accepted.outcome === "added_to_visit"
-                  ? "Added to your next visit"
-                  : "Order created"}
+                  ? t("offers.added")
+                  : t("offers.orderCreated")}
               </Text>
             </View>
 
@@ -214,7 +214,7 @@ export default function OffersScreen() {
               <Text style={styles.holdTitle}>{t("offers.onHold")}</Text>
             </View>
             <Text style={styles.holdBody}>
-              {data?.hold_reason ?? "A rule is holding offers back right now."}
+              {data?.hold_reason ?? t("offers.ruleHold")}
             </Text>
             {data?.plain?.length ? (
               <View style={styles.plainBox}>

@@ -40,8 +40,8 @@ import CarMap from "@/components/CarMap";
 import RecallBanner from "@/components/RecallBanner";
 import ServerBanner from "@/components/ServerBanner";
 import Spinner from "@/components/Spinner";
-import { fmtDate, fmtKm, fmtTime } from "@/lib/format";
-import { useI18n } from "@/i18n";
+import { fmtDate, fmtKm, fmtLabel, fmtTime, partName } from "@/lib/format";
+import { t, useI18n } from "@/i18n";
 import { colors, fs, radius, shadow, spacing, statusColor, typography } from "@/theme";
 
 /* ----------------------------------------------------------------- helpers */
@@ -67,13 +67,19 @@ function initials(name?: string | null): string {
 
 /** "Maruti Suzuki Swift" and, under it, "ZXi · 2023 · DL 02 CD 5678". */
 function carLines(v?: JourneyHome["vehicle"]) {
-  if (!v) return { name: "Your car", detail: "" };
+  if (!v) return { name: t("home.yourCar"), detail: "" };
   const name = [v.make, v.model].filter(Boolean).join(" ");
   const detail = [v.variant, v.year, v.reg_number].filter(Boolean).join(" · ");
   return { name, detail };
 }
 
-const MONTH = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
+const MONTH_KEYS = [
+  "fmt.jan", "fmt.feb", "fmt.mar", "fmt.apr", "fmt.may", "fmt.jun",
+  "fmt.jul", "fmt.aug", "fmt.sep", "fmt.oct", "fmt.nov", "fmt.dec",
+];
+
+/** The stamp shouts in English and reads plainly in Hindi, which has no case. */
+const MONTH = (i: number) => t(MONTH_KEYS[i]).toUpperCase();
 
 /** "DEC / 10", or "JUN–JUL" where the date is a range the app estimated. */
 function stamp(item: TimelineItem): { top: string; bottom: string } {
@@ -81,9 +87,9 @@ function stamp(item: TimelineItem): { top: string; bottom: string } {
   const to = item.date_to ? new Date(item.date_to) : null;
   if (!from || Number.isNaN(from.valueOf())) return { top: "—", bottom: "" };
   if (to && !Number.isNaN(to.valueOf()) && to.getMonth() !== from.getMonth()) {
-    return { top: `${MONTH[from.getMonth()]}–`, bottom: MONTH[to.getMonth()] };
+    return { top: `${MONTH(from.getMonth())}–`, bottom: MONTH(to.getMonth()) };
   }
-  return { top: MONTH[from.getMonth()], bottom: String(from.getDate()).padStart(2, "0") };
+  return { top: MONTH(from.getMonth()), bottom: String(from.getDate()).padStart(2, "0") };
 }
 
 /* ------------------------------------------------------------------ screen */
@@ -115,7 +121,7 @@ export default function DashboardScreen() {
       setParts(ph?.parts ?? []);
       setItems(tl?.items ?? []);
     } catch (e: any) {
-      setError(e?.message || "Could not load your car.");
+      setError(e?.message || t("home.loadFail"));
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -136,14 +142,14 @@ export default function DashboardScreen() {
       try {
         const result = await care.bookRecall(vehicleRecallId);
         Alert.alert(
-          "Recall fix ready to book",
+          t("home.recallReady"),
           [
             result.title,
             result.book?.remedy ?? "",
             result.book?.estimated_minutes
-              ? `About ${result.book.estimated_minutes} minutes in the workshop.`
+              ? t("home.recallMins", { n: result.book.estimated_minutes })
               : "",
-            "There is nothing to pay for this work.",
+            t("home.recallFree"),
           ]
             .filter(Boolean)
             .join("\n\n"),
@@ -178,7 +184,7 @@ export default function DashboardScreen() {
         <ServerBanner />
         <View style={styles.center}>
           <Ionicons name="cloud-offline-outline" size={32} color={colors.textFaint} />
-          <Text style={styles.errorText}>{error ?? "Could not load your car."}</Text>
+          <Text style={styles.errorText}>{error ?? t("home.loadFail")}</Text>
           <TouchableOpacity style={styles.retry} onPress={load}>
             <Text style={styles.retryText}>Try again</Text>
           </TouchableOpacity>
@@ -229,7 +235,7 @@ export default function DashboardScreen() {
           </View>
           <TouchableOpacity
             style={styles.bell}
-            accessibilityLabel="Notifications"
+            accessibilityLabel={t("home.notifications")}
             onPress={() => navigation.navigate("Cases")}
           >
             <Ionicons name="notifications-outline" size={19} color={colors.text} />
@@ -324,14 +330,16 @@ export default function DashboardScreen() {
             }
             unit={warranty?.effective_days_remaining != null ? t("home.days") : undefined}
             foot={
-              warranty?.expiry_date ? `ends ${fmtDate(warranty.expiry_date)}` : "no cover on file"
+              warranty?.expiry_date
+                ? t("home.ends", { date: fmtDate(warranty.expiry_date) })
+                : t("home.noCover")
             }
           />
           <Stat
             icon="trending-up-outline"
             label={t("home.dailyRun")}
             value={due?.daily_km != null ? `${Math.round(due.daily_km)}` : "—"}
-            unit="km/day"
+            unit={t("home.kmDay")}
             foot={t("home.ownDriving")}
           />
         </View>
@@ -352,7 +360,7 @@ export default function DashboardScreen() {
               </View>
               <View style={styles.softPill}>
                 <Text style={styles.softPillText}>
-                  {booked.service_type ? booked.service_type.replace(/_/g, " ") : "service"}
+                  {fmtLabel(booked.service_type ?? "service")}
                 </Text>
               </View>
             </View>
@@ -366,7 +374,7 @@ export default function DashboardScreen() {
                   <Text style={styles.leaveLabel}>{t("home.leaveBy")}</Text>
                   <Text style={styles.leaveValue}>
                     {fmtTime(booked.leave_by_time)}
-                    {booked.drive_minutes != null ? ` · ${booked.drive_minutes} min drive` : ""}
+                    {booked.drive_minutes != null ? ` · ${t("home.minDrive", { n: booked.drive_minutes })}` : ""}
                   </Text>
                 </View>
                 <Ionicons name="chevron-forward" size={16} color={colors.textFaint} />
@@ -383,9 +391,9 @@ export default function DashboardScreen() {
               <Ionicons name="construct-outline" size={17} color={colors.blue} />
               <Text style={styles.cardTitle}>Next service</Text>
             </View>
-            <Text style={styles.bigWhen}>{due?.headline ?? "Not due yet"}</Text>
+            <Text style={styles.bigWhen}>{due?.headline ?? t("home.notDue")}</Text>
             <Text style={styles.cardBody}>
-              {due?.plain?.[0] ?? "We will tell you when it is close."}
+              {due?.plain?.[0] ?? t("home.willTell")}
             </Text>
             <View style={styles.cta}>
               <Text style={styles.ctaText}>Book a visit</Text>
@@ -418,18 +426,18 @@ export default function DashboardScreen() {
             <View style={styles.rowBetween}>
               <View style={styles.inline}>
                 <Ionicons name="pulse-outline" size={17} color={colors.teal} />
-                <Text style={styles.cardTitle}>This week</Text>
+                <Text style={styles.cardTitle}>{t("home.thisWeek")}</Text>
               </View>
               <Text style={styles.tinyMuted}>
                 {week.source === "trips"
-                  ? `${week.trips_counted} drives`
-                  : "estimated from your usual driving"}
+                  ? t("home.drives", { n: week.trips_counted })
+                  : t("home.estimatedFrom")}
               </Text>
             </View>
 
             <Text style={styles.bigNumber}>
               {Math.round(week.km_this_week)}
-              <Text style={styles.bigUnit}> km</Text>
+              <Text style={styles.bigUnit}> {t("fmt.km")}</Text>
             </Text>
 
             {/* The mix is measured as two shares, so it is drawn as two shares
@@ -450,19 +458,20 @@ export default function DashboardScreen() {
             </View>
             <View style={styles.mixKeys}>
               <Text style={styles.tinyMuted}>
-                <Text style={{ color: colors.blue }}>●</Text> Highway{" "}
+                <Text style={{ color: colors.blue }}>●</Text> {t("trips.highway")}{" "}
                 {week.road_mix?.highway_pct ?? 0}%
               </Text>
               <Text style={styles.tinyMuted}>
-                <Text style={{ color: colors.teal }}>●</Text> City {week.road_mix?.city_pct ?? 0}%
+                <Text style={{ color: colors.teal }}>●</Text> {t("trips.city")}{" "}
+                {week.road_mix?.city_pct ?? 0}%
               </Text>
             </View>
 
             <View style={styles.miniRow}>
-              <Mini label="Traffic" value={week.traffic ?? "—"} />
-              <Mini label="Rough roads" value={`${week.rough_road_pct ?? 0}%`} />
+              <Mini label={t("home.traffic")} value={week.traffic ? fmtLabel(week.traffic) : "—"} />
+              <Mini label={t("home.roughRoads")} value={`${week.rough_road_pct ?? 0}%`} />
               <Mini
-                label="Needs a look"
+                label={t("home.needsLook")}
                 value={String(week.needs_attention?.length ?? 0)}
                 tone={week.needs_attention?.length ? colors.red : colors.green}
               />
@@ -475,7 +484,7 @@ export default function DashboardScreen() {
                 color={week.needs_attention?.length ? colors.amber : colors.green}
               />
               <Text style={styles.noteText}>
-                {week.needs_attention?.length ? week.headline : "Nothing needs attention"}
+                {week.needs_attention?.length ? week.headline : t("home.nothingAttention")}
               </Text>
             </View>
           </View>
@@ -500,9 +509,9 @@ export default function DashboardScreen() {
               <View style={styles.inline}>
                 <Ionicons name="heart-outline" size={17} color={colors.teal} />
                 <View>
-                  <Text style={styles.cardTitle}>Car health</Text>
+                  <Text style={styles.cardTitle}>{t("home.carHealth")}</Text>
                   <Text style={styles.tinyMuted}>
-                    {health.good} of {health.total} parts good
+                    {t("home.partsGood", { good: health.good, total: health.total })}
                   </Text>
                 </View>
               </View>
@@ -510,7 +519,7 @@ export default function DashboardScreen() {
                 style={styles.inline}
                 onPress={() => navigation.navigate("VehicleProfile")}
               >
-                <Text style={styles.linkText}>Report</Text>
+                <Text style={styles.linkText}>{t("home.report")}</Text>
                 <Ionicons name="chevron-forward" size={15} color={colors.teal} />
               </TouchableOpacity>
             </View>
@@ -526,8 +535,8 @@ export default function DashboardScreen() {
                   onPress={() => setPicked(p.key)}
                 >
                   <View style={styles.rowBetween}>
-                    <Text style={styles.barLabel}>{p.label}</Text>
-                    <Text style={[styles.barPct, { color: tone.fg }]}>{used}% used</Text>
+                    <Text style={styles.barLabel}>{partName(p)}</Text>
+                    <Text style={[styles.barPct, { color: tone.fg }]}>{t("home.pctUsed", { n: used })}</Text>
                   </View>
                   <View style={styles.barTrack}>
                     <View
@@ -547,8 +556,8 @@ export default function DashboardScreen() {
               <View style={styles.inline}>
                 <Ionicons name="calendar-outline" size={17} color={colors.purple} />
                 <View>
-                  <Text style={styles.cardTitle}>Your next 12 months</Text>
-                  <Text style={styles.tinyMuted}>The same plan your advisor sees</Text>
+                  <Text style={styles.cardTitle}>{t("home.next12")}</Text>
+                  <Text style={styles.tinyMuted}>{t("home.samePlan")}</Text>
                 </View>
               </View>
               <TouchableOpacity onPress={() => navigation.navigate("Timeline")}>
@@ -589,7 +598,7 @@ export default function DashboardScreen() {
                         item.status === "booked" && { color: colors.green },
                       ]}
                     >
-                      {item.status === "booked" ? "Booked" : "Planned"}
+                      {item.status === "booked" ? t("home.booked") : t("home.planned")}
                     </Text>
                   </View>
                 </TouchableOpacity>
