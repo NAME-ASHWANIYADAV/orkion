@@ -218,6 +218,51 @@ SEED_RULES: list[dict] = [
             "coming through the glass without darkening the view."
         ),
     },
+    # winter and fog
+    #
+    # These were missing, and the gap was not cosmetic: the matcher has always
+    # understood a "winter" signal, but the dealer's table had no rule carrying
+    # it. Through the whole fog season — and for any owner whose road mix is
+    # unknown, which is every owner who has driving insights switched off — no
+    # rule could fit, so the decision log filled with "no accessory rule fits
+    # how and where this car is driven" and the owner was simply shown nothing.
+    # Season rules need no usage data at all, which is the point of them.
+    {
+        "rule_code": "winter_fog_lamps",
+        "signal": "winter",
+        "accessory_name": "Auxiliary fog lamps",
+        "accessory_sku": "ACC-FOG-01",
+        "price": 4299,
+        "priority": 78,
+        "reason_template": (
+            "It is {season} here, when morning visibility drops to a few car "
+            "lengths on the roads out of the city."
+        ),
+    },
+    {
+        "rule_code": "winter_demister",
+        "signal": "winter",
+        "accessory_name": "Anti-fog screen treatment",
+        "accessory_sku": "ACC-DEM-01",
+        "price": 899,
+        "priority": 62,
+        "reason_template": (
+            "Cold mornings in the {season} months mist the inside of the glass "
+            "faster than the blower clears it."
+        ),
+    },
+    {
+        "rule_code": "winter_wipers",
+        "signal": "winter",
+        "accessory_name": "All-weather wiper blades",
+        "accessory_sku": "ACC-WIP-AW",
+        "price": 1499,
+        "priority": 54,
+        "reason_template": (
+            "Dew and {season} grit together are what wear a blade out, and "
+            "smeared glass at dawn is worse than none."
+        ),
+    },
 ]
 
 

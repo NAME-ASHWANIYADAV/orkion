@@ -48,6 +48,14 @@ async def get_or_create_twin(session: AsyncSession, customer_id: uuid.UUID) -> O
     return twin
 
 
+#: How long an owner typically keeps a car before it is sold on. The forward
+#: half of lifetime value is only counted up to this point.
+OWNERSHIP_YEARS = 8.0
+#: Visits a year, used only to annualise an owner whose history is too short
+#: to divide by.
+SERVICES_A_YEAR = 1.5
+
+
 async def refresh_twin(session: AsyncSession, customer_id: uuid.UUID) -> OwnerTwin:
     """Recompute Owner Twin from latest data. Idempotent — safe to call repeatedly."""
     twin = await get_or_create_twin(session, customer_id)
@@ -201,10 +209,39 @@ async def refresh_twin(session: AsyncSession, customer_id: uuid.UUID) -> OwnerTw
     extended["churn_reasons"] = reasons
     twin.extended_json = extended
 
-    # CLV estimate (placeholder formula)
-    base_clv = 50000.0
-    service_clv = len(closed_ros) * 3500
-    twin.clv_estimate = base_clv + service_clv
+    # Lifetime value.
+    #
+    # This used to be a flat 50,000 plus 3,500 a visit, which meant the
+    # dashboard's "lifetime value" was really a visit count wearing a rupee
+    # sign, and the "high-value owner" rule that decides who gets a call
+    # instead of a message ranked owners by how often they turned up rather
+    # than by what they were worth. It is now money that was actually
+    # invoiced, plus what this owner is on course to spend before the car
+    # leaves them.
+    #
+    # Two things are deliberate. The forward half is discounted by the churn
+    # risk computed just above, because an owner about to leave will not spend
+    # their remaining years here. And where no repair order carries an amount,
+    # the estimate stays None rather than inventing one — a figure the dealer
+    # cannot trace to an invoice is worse than an empty cell.
+    billed = [float(r.total_amount) for r in closed_ros if r.total_amount is not None]
+    if billed:
+        spent = sum(billed)
+        owned_days = (
+            (today - vehicle.delivery_date).days if vehicle.delivery_date else 0
+        )
+        # Under a year of history is too short to annualise: a single early
+        # service would imply a decade of spending at that rate.
+        if owned_days >= 365:
+            per_year = spent / (owned_days / 365)
+        else:
+            per_year = sum(billed) / len(billed) * SERVICES_A_YEAR
+        years_owned = owned_days / 365
+        years_left = max(0.0, OWNERSHIP_YEARS - years_owned)
+        keeps = 1.0 - min(twin.churn_risk_score or 0.0, 1.0)
+        twin.clv_estimate = round(spent + per_year * years_left * keeps, 2)
+    else:
+        twin.clv_estimate = None
 
     twin.updated_at = datetime.now(timezone.utc)
     await session.flush()
