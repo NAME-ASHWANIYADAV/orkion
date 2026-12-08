@@ -5,10 +5,16 @@
  * tile behind it can match whatever surface it sits on. The shape is a
  * rounded-square ring with one arc on the top right in brand blue — the ring
  * is the ownership journey, the arc is the part ORKION is watching.
+ *
+ * The ring is a stroked rounded rectangle, not a masked shape. An earlier
+ * version used <Mask>, which renders fine on web but is a native view on
+ * Android with its own lifecycle — and the app died on launch because of it.
+ * Strokes need no <Defs>, no element ids (which would collide between the
+ * several Logos on screen at once) and no mask units.
  */
 import React from "react";
 import { View, StyleSheet } from "react-native";
-import Svg, { Defs, Mask, Rect, Path, G } from "react-native-svg";
+import Svg, { Rect, Path } from "react-native-svg";
 
 import { colors } from "@/theme";
 
@@ -23,16 +29,19 @@ interface LogoProps {
   arc?: string;
 }
 
-/** A wedge from the centre, far enough out to clip anything in the box. */
-function wedge(from: number, to: number): string {
-  const c = 50;
-  const r = 90;
-  const rad = (deg: number) => (deg * Math.PI) / 180;
-  const x1 = c + r * Math.cos(rad(from));
-  const y1 = c + r * Math.sin(rad(from));
-  const x2 = c + r * Math.cos(rad(to));
-  const y2 = c + r * Math.sin(rad(to));
-  return `M ${c} ${c} L ${x1} ${y1} A ${r} ${r} 0 0 1 ${x2} ${y2} Z`;
+/* The ring's centre line, in the 100×100 box: a rounded square inset far
+   enough that a 17.5-wide stroke lands between 5.75 and 94.25. */
+const INSET = 14.25;
+const SIDE = 71.5;
+const R = 21;
+const BAND = 17.5;
+const FAR = INSET + SIDE; // 85.75
+
+/** The top-right run of the ring, reaching `over` past the midpoints. */
+function corner(over: number): string {
+  return `M ${50 - over} ${INSET} H ${INSET + SIDE - R} A ${R} ${R} 0 0 1 ${FAR} ${
+    INSET + R
+  } V ${50 + over}`;
 }
 
 export default function Logo({
@@ -49,14 +58,6 @@ export default function Logo({
   return (
     <View style={[styles.wrap, { width: size, height: size }]}>
       <Svg width={size} height={size} viewBox="0 0 100 100">
-        <Defs>
-          <Mask id="ring">
-            <Rect x="0" y="0" width="100" height="100" fill="#000" />
-            <Rect x="5.5" y="5.5" width="89" height="89" rx="28" fill="#fff" />
-            <Rect x="23" y="23" width="54" height="54" rx="14.3" fill="#000" />
-          </Mask>
-        </Defs>
-
         {tile ? (
           <Rect
             x="0"
@@ -68,12 +69,21 @@ export default function Logo({
           />
         ) : null}
 
-        <G mask="url(#ring)">
-          <Rect x="0" y="0" width="100" height="100" fill={ring} />
-          {/* the two hairline breaks, then the arc between them */}
-          <Path d={wedge(-83, -7)} fill={gap} />
-          <Path d={wedge(-79.5, -10.5)} fill={arc} />
-        </G>
+        {/* the ring */}
+        <Rect
+          x={INSET}
+          y={INSET}
+          width={SIDE}
+          height={SIDE}
+          rx={R}
+          fill="none"
+          stroke={ring}
+          strokeWidth={BAND}
+        />
+
+        {/* the two hairline breaks, then the arc between them */}
+        <Path d={corner(7)} fill="none" stroke={gap} strokeWidth={BAND} />
+        <Path d={corner(3.5)} fill="none" stroke={arc} strokeWidth={BAND} />
       </Svg>
     </View>
   );
