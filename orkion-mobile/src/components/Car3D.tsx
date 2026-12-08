@@ -210,13 +210,18 @@ export default function Car3D({
         metalness: 0.6,
         roughness: 0.28,
       });
-      const glassMat = new THREE.MeshPhysicalMaterial({
+      // Plain transparency, not transmission. A material with transmission
+      // sends three.js down its transmission pass, which asks the GL context
+      // for a multisampled render target — and expo-gl answers
+      // "renderbufferStorageMultisample() isn't implemented yet", which kills
+      // the app the moment Home draws the car. Opacity looks near enough on a
+      // dark glasshouse and costs a pass rather than the whole app.
+      const glassMat = new THREE.MeshStandardMaterial({
         color: 0x18212f,
-        metalness: 0,
+        metalness: 0.1,
         roughness: 0.06,
-        transmission: 0.25,
         transparent: true,
-        opacity: 0.74,
+        opacity: 0.68,
       });
       const trimMat = new THREE.MeshStandardMaterial({
         color: 0x1d222b,
