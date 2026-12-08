@@ -11,7 +11,6 @@ Tek-Qubit Hackathon — Theme 3, Problem Statement 4: *Post-Purchase Loyalty Jou
 | **Team member** | **Yukta Yadav** |
 | Live API | `https://orkion.onrender.com` (FastAPI + PostgreSQL on Render) |
 | Mobile app | Android APK, built with Expo SDK 51 / EAS |
-| Repository | `https://github.com/NAME-ASHWANIYADAV/orkion` |
 
 ---
 
